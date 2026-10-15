@@ -87,7 +87,6 @@ impl DiscoveryService for Service {
                 return Err(anyhow!("failed to send discovered address"));
             }
         }
-        Ok(())
     }
 }
 
