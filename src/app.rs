@@ -6,40 +6,48 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::contract::discovery::DiscoveryService;
+use crate::contract::server::ServerTrait;
 
-const PEER_CHANNEL_CAPACITY: usize = 1;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub struct App<Discovery> {
+pub struct App<Discovery, Server> {
     discovery: Arc<Discovery>,
+    server: Server,
 }
 
-impl<Discovery: DiscoveryService> App<Discovery> {
-    pub fn new(discovery: Discovery) -> Self {
+impl<Discovery, Server> App<Discovery, Server>
+where
+    Discovery: DiscoveryService,
+    Server: ServerTrait,
+{
+    pub fn new(discovery: Discovery, server: Server) -> Self {
         Self {
             discovery: Arc::new(discovery),
+            server,
         }
     }
 
-    pub async fn start(&self, cancel: &CancellationToken)
+    pub async fn start(self, cancel: &CancellationToken)
     where
         Discovery: 'static,
+        Server: 'static,
     {
+        const PEER_CHANNEL_CAPACITY: usize = 1;
+        let Self { discovery, server } = self;
         let (peers_tx, peers_rx) = mpsc::channel(PEER_CHANNEL_CAPACITY);
-        let mut handles = Vec::with_capacity(3);
-
-        handles.push(tokio::spawn(Self::run_broadcast(
-            Arc::clone(&self.discovery),
-            cancel.clone(),
-        )));
-
-        handles.push(tokio::spawn(Self::run_listen(
-            Arc::clone(&self.discovery),
-            cancel.clone(),
-            peers_tx,
-        )));
-
-        handles.push(tokio::spawn(Self::run_peer_receiver(peers_rx)));
+        let handles = vec![
+            tokio::spawn(Self::run_discovery_broadcast(
+                Arc::clone(&discovery),
+                cancel.clone(),
+            )),
+            tokio::spawn(Self::run_discovery_listen(
+                Arc::clone(&discovery),
+                cancel.clone(),
+                peers_tx,
+            )),
+            tokio::spawn(Self::run_peer_receiver(peers_rx)),
+            tokio::spawn(Self::run_server(server, cancel.clone())),
+        ];
 
         cancel.cancelled().await;
 
@@ -53,25 +61,36 @@ impl<Discovery: DiscoveryService> App<Discovery> {
         }
     }
 
-    async fn run_broadcast(discovery: Arc<Discovery>, cancel: CancellationToken) {
+    fn fail(cancel: &CancellationToken, err: anyhow::Error, what: &str) {
+        tracing::error!(?err, what, "task stopped, shutting down");
+        cancel.cancel();
+    }
+
+    async fn run_discovery_broadcast(discovery: Arc<Discovery>, cancel: CancellationToken) {
         if let Err(err) = discovery.broadcast(&cancel).await {
-            tracing::error!(?err, "discovery broadcast stopped");
+            Self::fail(&cancel, err, "discovery broadcast");
         }
     }
 
-    async fn run_listen(
+    async fn run_discovery_listen(
         discovery: Arc<Discovery>,
         cancel: CancellationToken,
         peers_tx: mpsc::Sender<SocketAddr>,
     ) {
         if let Err(err) = discovery.listen(&cancel, peers_tx).await {
-            tracing::error!(?err, "discovery listen stopped");
+            Self::fail(&cancel, err, "discovery listen");
         }
     }
 
     async fn run_peer_receiver(mut peers_rx: mpsc::Receiver<SocketAddr>) {
         while let Some(peer) = peers_rx.recv().await {
             tracing::info!(%peer, "discovered peer");
+        }
+    }
+
+    async fn run_server(server: Server, cancel: CancellationToken) {
+        if let Err(err) = server.run(&cancel).await {
+            Self::fail(&cancel, err, "http server");
         }
     }
 }
@@ -85,10 +104,13 @@ mod tests {
 
     use tokio::time::timeout;
 
+    use crate::contract::server::ServerTrait;
+
     #[derive(Default)]
     struct State {
         broadcast: AtomicBool,
         listen: AtomicBool,
+        server: AtomicBool,
     }
 
     struct MockDiscovery {
@@ -114,12 +136,29 @@ mod tests {
         }
     }
 
+    struct MockServer {
+        state: Arc<State>,
+    }
+
+    impl ServerTrait for MockServer {
+        async fn run(self, cancel: &CancellationToken) -> anyhow::Result<()> {
+            self.state.server.store(true, Ordering::SeqCst);
+            cancel.cancelled().await;
+            Ok(())
+        }
+    }
+
     #[tokio::test]
-    async fn starts_both_tasks_and_joins_on_cancel() {
+    async fn starts_all_tasks_and_joins_on_cancel() {
         let state = Arc::new(State::default());
-        let app = App::new(MockDiscovery {
-            state: Arc::clone(&state),
-        });
+        let app = App::new(
+            MockDiscovery {
+                state: Arc::clone(&state),
+            },
+            MockServer {
+                state: Arc::clone(&state),
+            },
+        );
         let cancel = CancellationToken::new();
 
         let running = tokio::spawn({
@@ -128,12 +167,15 @@ mod tests {
         });
 
         timeout(Duration::from_secs(1), async {
-            while !(state.broadcast.load(Ordering::SeqCst) && state.listen.load(Ordering::SeqCst)) {
+            while !(state.broadcast.load(Ordering::SeqCst)
+                && state.listen.load(Ordering::SeqCst)
+                && state.server.load(Ordering::SeqCst))
+            {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
-        .expect("both discovery methods should start");
+        .expect("both discovery methods and server should start");
 
         cancel.cancel();
 
