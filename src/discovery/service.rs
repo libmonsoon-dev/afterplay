@@ -1,8 +1,9 @@
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use anyhow::anyhow;
+use std::net::{Ipv4Addr, SocketAddr};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::contract::discovery::DiscoveryService;
 
@@ -10,19 +11,13 @@ use super::{Config, Message};
 
 pub struct Service {
     cfg: Config,
-    local_addr: SocketAddr,
+    id: Uuid,
     bcast: UdpSocket,
     listen: UdpSocket,
 }
 
 impl Service {
     pub async fn new(cfg: Config) -> anyhow::Result<Self> {
-        let ip = match cfg.service_ip {
-            Some(ip) => ip,
-            None => local_ipv4()?,
-        };
-        let local_addr = SocketAddr::from((ip, cfg.service_port));
-
         let bcast = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).await?;
         bcast.set_broadcast(true)?;
 
@@ -34,26 +29,17 @@ impl Service {
 
         Ok(Self {
             cfg,
-            local_addr,
+            id: Uuid::new_v4(),
             bcast,
             listen,
         })
     }
 }
 
-fn local_ipv4() -> anyhow::Result<Ipv4Addr> {
-    if_addrs::get_if_addrs()?
-        .into_iter()
-        .find_map(|iface| match iface.ip() {
-            IpAddr::V4(ip) if !ip.is_loopback() => Some(ip),
-            _ => None,
-        })
-        .ok_or_else(|| anyhow::anyhow!("no non-loopback IPv4 interface found"))
-}
-
 impl DiscoveryService for Service {
     async fn broadcast(&self, cancel: &CancellationToken) -> anyhow::Result<()> {
         let payload = serde_json::to_vec(&Message::Announce {
+            id: self.id,
             port: self.cfg.service_port,
         })?;
 
@@ -92,21 +78,17 @@ impl DiscoveryService for Service {
                 }
             };
 
-            let addr = SocketAddr::from((from.ip(), msg.port()));
-            if !forwardable(self.local_addr, addr) {
+            if msg.id() == &self.id {
                 continue;
             }
 
+            let addr = SocketAddr::from((from.ip(), msg.port()));
             if tx.send(addr).await.is_err() {
                 return Err(anyhow!("failed to send discovered address"));
             }
         }
         Ok(())
     }
-}
-
-fn forwardable(own: SocketAddr, received: SocketAddr) -> bool {
-    own != received
 }
 
 #[cfg(test)]
@@ -121,12 +103,8 @@ mod tests {
 
     use crate::discovery::Message;
 
-    fn addr(port: u16) -> SocketAddr {
-        SocketAddr::from(([192, 168, 1, 10], port))
-    }
-
-    fn loopback(port: u16) -> SocketAddr {
-        SocketAddr::from(([127, 0, 0, 1], port))
+    fn broadcast(port: u16) -> SocketAddr {
+        SocketAddr::from((Ipv4Addr::BROADCAST, port))
     }
 
     #[tokio::test]
@@ -139,8 +117,7 @@ mod tests {
         let a = Arc::new(
             Service::new(
                 Config::new(A_SERVICE, A_DISCOVERY)
-                    .with_service_ip(Ipv4Addr::LOCALHOST)
-                    .with_broadcast_targets(vec![loopback(B_DISCOVERY)])
+                    .with_broadcast_targets(vec![broadcast(B_DISCOVERY)])
                     .with_interval(Duration::from_millis(100)),
             )
             .await
@@ -149,8 +126,7 @@ mod tests {
         let b = Arc::new(
             Service::new(
                 Config::new(B_SERVICE, B_DISCOVERY)
-                    .with_service_ip(Ipv4Addr::LOCALHOST)
-                    .with_broadcast_targets(vec![loopback(A_DISCOVERY)])
+                    .with_broadcast_targets(vec![broadcast(A_DISCOVERY)])
                     .with_interval(Duration::from_millis(100)),
             )
             .await
@@ -187,17 +163,62 @@ mod tests {
             .expect("timeout waiting for b")
             .expect("channel b closed");
 
-        assert_eq!(a_seen, loopback(B_SERVICE));
-        assert_eq!(b_seen, loopback(A_SERVICE));
+        assert_eq!(a_seen.port(), B_SERVICE);
+        assert_eq!(b_seen.port(), A_SERVICE);
+
+        cancel.cancel();
+    }
+
+    #[tokio::test]
+    async fn own_announce_is_filtered() {
+        const SERVICE: u16 = 9003;
+        const DISCOVERY: u16 = 50003;
+
+        let service = Arc::new(
+            Service::new(
+                Config::new(SERVICE, DISCOVERY)
+                    .with_broadcast_targets(vec![broadcast(DISCOVERY)])
+                    .with_interval(Duration::from_millis(50)),
+            )
+            .await
+            .expect("bind service"),
+        );
+
+        let (tx, mut rx) = mpsc::channel(16);
+        let cancel = CancellationToken::new();
+
+        tokio::spawn({
+            let service = Arc::clone(&service);
+            let cancel = cancel.clone();
+            async move { service.broadcast(&cancel).await }
+        });
+        tokio::spawn({
+            let service = Arc::clone(&service);
+            let cancel = cancel.clone();
+            async move { service.listen(&cancel, tx).await }
+        });
+
+        assert!(
+            timeout(Duration::from_millis(500), rx.recv())
+                .await
+                .is_err(),
+            "service should filter out its own announce"
+        );
 
         cancel.cancel();
     }
 
     #[test]
     fn round_trip() {
-        let msg = Message::Announce { port: 4000 };
+        let msg = Message::Announce {
+            id: Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0),
+            port: 4000,
+        };
         let json = serde_json::to_string(&msg).unwrap();
-        assert_eq!(json, r#"{"type":"announce","port":4000}"#);
+        assert_eq!(
+            json,
+            r#"{"type":"announce","id":"12345678-9abc-def0-1234-56789abcdef0","port":4000}"#
+        );
         let back: Message = serde_json::from_str(&json).unwrap();
         assert_eq!(back, msg);
     }
@@ -205,11 +226,5 @@ mod tests {
     #[test]
     fn rejects_unknown_type() {
         assert!(serde_json::from_str::<Message>(r#"{"type":"leave"}"#).is_err());
-    }
-
-    #[test]
-    fn self_filter() {
-        assert!(!forwardable(addr(4000), addr(4000)));
-        assert!(forwardable(addr(4000), addr(4001)));
     }
 }
