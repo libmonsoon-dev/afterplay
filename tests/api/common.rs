@@ -3,10 +3,9 @@ use std::path::PathBuf;
 
 use afterplay::contract::server::ServerTrait;
 use afterplay::db;
-use afterplay::dto::PeerInfo;
+use afterplay::dto::DiscoveredPeer;
 use afterplay::http::{Config, Server};
 use anyhow::Context;
-use chrono::Utc;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -17,7 +16,7 @@ pub struct TestApp {
     cancel: CancellationToken,
     handle: Option<JoinHandle<anyhow::Result<()>>>,
     pub client: reqwest::Client,
-    peers_tx: watch::Sender<Vec<PeerInfo>>,
+    peers_tx: watch::Sender<Vec<DiscoveredPeer>>,
     db_dir: PathBuf,
 }
 
@@ -53,14 +52,10 @@ impl TestApp {
         })
     }
 
-    /// Publishes a peer snapshot the way the discovery registry does.
     pub fn announce_peer(&self, addr: SocketAddr) {
-        let now = Utc::now();
-        let peer = PeerInfo {
+        let peer = DiscoveredPeer {
             id: Uuid::new_v4(),
             addr,
-            first_seen: now,
-            last_seen: now,
         };
         self.peers_tx.send_replace(vec![peer]);
     }
@@ -69,8 +64,8 @@ impl TestApp {
         self.client.get(self.url("/api/v1/health")).send().await
     }
 
-    pub async fn peers(&self) -> Result<reqwest::Response, reqwest::Error> {
-        self.client.get(self.url("/api/v1/peers")).send().await
+    pub async fn peer(&self) -> Result<reqwest::Response, reqwest::Error> {
+        self.client.get(self.url("/api/v1/peer")).send().await
     }
 
     pub async fn home(&self) -> Result<reqwest::Response, reqwest::Error> {
@@ -86,7 +81,6 @@ impl TestApp {
         if let Some(handle) = self.handle.take() {
             let _ = handle.await;
         }
-        let _ = std::fs::remove_dir_all(&self.db_dir);
     }
 }
 

@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 
-use crate::dto::{AppError, PeerInfo};
+use crate::dto::{AppError, DiscoveredPeer};
 
 #[component]
 pub fn HomePage() -> impl IntoView {
@@ -35,7 +35,7 @@ pub fn HomePage() -> impl IntoView {
 }
 
 #[component]
-fn PeerTable(peers: Vec<PeerInfo>) -> impl IntoView {
+fn PeerTable(peers: Vec<DiscoveredPeer>) -> impl IntoView {
     let rows = peers
         .iter()
         .map(|peer| {
@@ -43,8 +43,6 @@ fn PeerTable(peers: Vec<PeerInfo>) -> impl IntoView {
                 <tr>
                     <td>{peer.id.to_string()}</td>
                     <td>{peer.addr.to_string()}</td>
-                    <td>{format_time(peer.first_seen)}</td>
-                    <td>{format_time(peer.last_seen)}</td>
                 </tr>
             }
         })
@@ -56,15 +54,13 @@ fn PeerTable(peers: Vec<PeerInfo>) -> impl IntoView {
                 <tr>
                     <th>"Peer"</th>
                     <th>"Address"</th>
-                    <th>"First seen"</th>
-                    <th>"Last seen"</th>
                 </tr>
             </thead>
             <tbody>
                 {if peers.is_empty() {
                     view! {
                         <tr>
-                            <td colspan="4" class="empty">
+                            <td colspan="2" class="empty">
                                 "No peers discovered yet"
                             </td>
                         </tr>
@@ -78,12 +74,8 @@ fn PeerTable(peers: Vec<PeerInfo>) -> impl IntoView {
     }
 }
 
-fn format_time(time: chrono::DateTime<chrono::Utc>) -> String {
-    time.format("%Y-%m-%d %H:%M:%S UTC").to_string()
-}
-
 #[server]
-async fn get_peers() -> Result<Vec<PeerInfo>, AppError> {
+async fn get_peers() -> Result<Vec<DiscoveredPeer>, AppError> {
     let state = crate::web::utils::expect_app_state();
     Ok(state.peers.borrow().clone())
 }

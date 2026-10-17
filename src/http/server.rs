@@ -11,7 +11,7 @@ use utoipa_swagger_ui::SwaggerUi;
 
 use crate::contract::server::ServerTrait;
 use crate::db::Pool;
-use crate::dto::PeerInfo;
+use crate::dto::DiscoveredPeer;
 use crate::web::app::{App, shell};
 
 use super::Config;
@@ -49,7 +49,7 @@ impl ServerTrait for Server {
     async fn run(
         self,
         cancel: &CancellationToken,
-        peers: watch::Receiver<Vec<PeerInfo>>,
+        peers: watch::Receiver<Vec<DiscoveredPeer>>,
     ) -> anyhow::Result<()> {
         let addr = self.listener.local_addr()?;
         let Self {
@@ -66,7 +66,7 @@ impl ServerTrait for Server {
         };
 
         let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
-            .nest("/api/v1", rest::v1_handler())
+            .nest("/api", rest::api::router())
             .fallback(file_and_error_handler_with_context::<AppState, _>(
                 {
                     let app_state = app_state.clone();

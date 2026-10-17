@@ -11,22 +11,16 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-
-# frontend
 leptos = { version = "0.8" }
 leptos_router = { version = "0.8" }
 leptos_meta = { version = "0.8" }
-
-# ssr-only
 tokio = { version = "1", features = ["full"], optional = true }
 tokio-util = { version = "0.7", optional = true }
 axum = { version = "0.8", features = ["macros"], optional = true }
 leptos_axum = { version = "0.8", optional = true }
 tracing-subscriber = { version = "0.3", optional = true }
 diesel = { version = "2.3", features = ["sqlite"], optional = true }
-# builds SQLite from source so no system libsqlite3 is needed (Linux/Windows)
 libsqlite3-sys = { version = "0.38", features = ["bundled"], optional = true }
 diesel-async = { version = "0.9", features = ["sqlite", "sync-connection-wrapper", "deadpool"], optional = true }
 diesel_migrations = { version = "2.3", features = ["sqlite"], optional = true }
@@ -34,8 +28,6 @@ dirs = { version = "5", optional = true }
 utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"], optional = true }
 utoipa-swagger-ui = { version = "9", features = ["axum"], optional = true }
 utoipa-axum = { version = "=0.2.0", optional = true }
-
-# hydrate-only
 console_error_panic_hook = { version = "0.1", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 getrandom = { version = "0.2", optional = true }
@@ -47,31 +39,31 @@ reqwest = { version = "0.12", default-features = false, features = ["json"] }
 default = ["ssr"]
 
 hydrate = [
-    "dep:console_error_panic_hook",
-    "dep:wasm-bindgen",
-    "dep:getrandom",
-    "leptos/hydrate",
-    "uuid/js",
-    "getrandom/js",
+ "dep:console_error_panic_hook",
+ "dep:wasm-bindgen",
+ "dep:getrandom",
+ "leptos/hydrate",
+ "uuid/js",
+ "getrandom/js",
 ]
 
 ssr = [
-    "dep:tokio",
-    "dep:tokio-util",
-    "dep:axum",
-    "dep:leptos_axum",
-    "dep:tracing-subscriber",
-    "dep:diesel",
-    "dep:libsqlite3-sys",
-    "dep:diesel-async",
-    "dep:diesel_migrations",
-    "dep:dirs",
-    "dep:utoipa",
-    "dep:utoipa-swagger-ui",
-    "dep:utoipa-axum",
-    "leptos/ssr",
-    "leptos_meta/ssr",
-    "leptos_router/ssr",
+ "dep:tokio",
+ "dep:tokio-util",
+ "dep:axum",
+ "dep:leptos_axum",
+ "dep:tracing-subscriber",
+ "dep:diesel",
+ "dep:libsqlite3-sys",
+ "dep:diesel-async",
+ "dep:diesel_migrations",
+ "dep:dirs",
+ "dep:utoipa",
+ "dep:utoipa-swagger-ui",
+ "dep:utoipa-axum",
+ "leptos/ssr",
+ "leptos_meta/ssr",
+ "leptos_router/ssr",
 ]
 
 # Defines a size-optimized profile for the WASM bundle in release mode

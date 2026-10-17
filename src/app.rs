@@ -2,14 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::contract::discovery::DiscoveryService;
 use crate::contract::server::ServerTrait;
-use crate::dto::{DiscoveredPeer, PeerInfo};
+use crate::dto::DiscoveredPeer;
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -88,42 +87,25 @@ where
 
     async fn run_peer_registry(
         mut peers_rx: mpsc::Receiver<DiscoveredPeer>,
-        snapshots_tx: watch::Sender<Vec<PeerInfo>>,
+        snapshots_tx: watch::Sender<Vec<DiscoveredPeer>>,
     ) {
-        let mut peers: HashMap<Uuid, PeerInfo> = HashMap::new();
+        let mut peers: HashMap<Uuid, DiscoveredPeer> = HashMap::new();
         while let Some(peer) = peers_rx.recv().await {
             tracing::info!(id = %peer.id, %peer.addr, "discovered peer");
-            upsert(&mut peers, peer, Utc::now());
-            snapshots_tx.send_replace(sort(&peers));
+            peers.insert(peer.id, peer);
+            snapshots_tx.send_replace(peers.values().copied().collect());
         }
     }
 
     async fn run_server(
         server: Server,
         cancel: CancellationToken,
-        peers_rx: watch::Receiver<Vec<PeerInfo>>,
+        peers_rx: watch::Receiver<Vec<DiscoveredPeer>>,
     ) {
         if let Err(err) = server.run(&cancel, peers_rx).await {
             Self::fail(&cancel, err, "http server");
         }
     }
-}
-
-fn upsert(peers: &mut HashMap<Uuid, PeerInfo>, peer: DiscoveredPeer, now: DateTime<Utc>) {
-    let entry = peers.entry(peer.id).or_insert(PeerInfo {
-        id: peer.id,
-        addr: peer.addr,
-        first_seen: now,
-        last_seen: now,
-    });
-    entry.addr = peer.addr;
-    entry.last_seen = now;
-}
-
-fn sort(peers: &HashMap<Uuid, PeerInfo>) -> Vec<PeerInfo> {
-    let mut snapshot: Vec<PeerInfo> = peers.values().cloned().collect();
-    snapshot.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then(b.id.cmp(&a.id)));
-    snapshot
 }
 
 #[cfg(test)]
@@ -180,7 +162,7 @@ mod tests {
         async fn run(
             self,
             cancel: &CancellationToken,
-            peers: watch::Receiver<Vec<PeerInfo>>,
+            peers: watch::Receiver<Vec<DiscoveredPeer>>,
         ) -> anyhow::Result<()> {
             self.state.server.store(true, Ordering::SeqCst);
             while peers.borrow().is_empty() {
@@ -232,34 +214,36 @@ mod tests {
             .expect("start task joined");
     }
 
-    #[test]
-    fn upsert_tracks_first_and_last_seen() {
-        let mut peers = HashMap::new();
-        let id = Uuid::new_v4();
-        let first = Utc::now();
-        let second = first + chrono::TimeDelta::seconds(5);
+    #[tokio::test]
+    async fn registry_deduplicates_by_id_and_updates_addr() {
+        let (peers_tx, peers_rx) = mpsc::channel(1);
+        let (snapshots_tx, snapshots_rx) = watch::channel(Vec::new());
+        let registry = tokio::spawn(App::<MockDiscovery, MockServer>::run_peer_registry(
+            peers_rx,
+            snapshots_tx,
+        ));
 
-        upsert(
-            &mut peers,
-            DiscoveredPeer {
+        let id = Uuid::new_v4();
+        peers_tx
+            .send(DiscoveredPeer {
                 id,
                 addr: SocketAddr::from(([127, 0, 0, 1], 4000)),
-            },
-            first,
-        );
-        upsert(
-            &mut peers,
-            DiscoveredPeer {
+            })
+            .await
+            .expect("send first");
+        peers_tx
+            .send(DiscoveredPeer {
                 id,
                 addr: SocketAddr::from(([127, 0, 0, 1], 4001)),
-            },
-            second,
-        );
+            })
+            .await
+            .expect("send second");
+        drop(peers_tx);
+        registry.await.expect("registry joined");
 
-        let snapshot = sort(&peers);
+        let snapshot = snapshots_rx.borrow().clone();
         assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].id, id);
         assert_eq!(snapshot[0].addr.port(), 4001);
-        assert_eq!(snapshot[0].first_seen, first);
-        assert_eq!(snapshot[0].last_seen, second);
     }
 }

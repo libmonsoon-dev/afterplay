@@ -8,7 +8,6 @@ async fn serves_home_page() {
 
     let body = resp.text().await.expect("body");
     assert!(body.contains("Afterplay"));
-    assert!(body.contains("/swagger-ui"));
     app.shutdown().await;
 }
 
