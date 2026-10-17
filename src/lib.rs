@@ -1,4 +1,12 @@
+#[cfg(feature = "ssr")]
 pub mod app;
+#[cfg(feature = "ssr")]
 pub mod contract;
+#[cfg(feature = "ssr")]
+pub mod db;
+#[cfg(feature = "ssr")]
 pub mod discovery;
+pub mod dto;
+#[cfg(feature = "ssr")]
 pub mod http;
+pub mod web;

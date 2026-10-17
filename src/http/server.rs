@@ -1,25 +1,43 @@
 use std::net::{Ipv4Addr, SocketAddr};
 
-use axum::Router;
-use axum::routing::get;
+use leptos::prelude::*;
+use leptos_axum::{LeptosRoutes, file_and_error_handler_with_context, generate_route_list};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+use utoipa::OpenApi;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_swagger_ui::SwaggerUi;
 
 use crate::contract::server::ServerTrait;
+use crate::db::Pool;
+use crate::dto::PeerInfo;
+use crate::web::app::{App, shell};
 
 use super::Config;
+use super::apidoc::ApiDoc;
+use super::rest;
+use super::state::AppState;
 
 pub struct Server {
     listener: TcpListener,
-    router: Router,
+    leptos_options: LeptosOptions,
+    db_pool: Pool,
 }
 
 impl Server {
-    pub async fn new(cfg: Config) -> anyhow::Result<Self> {
+    pub async fn new(
+        cfg: Config,
+        leptos_options: LeptosOptions,
+        db_pool: Pool,
+    ) -> anyhow::Result<Self> {
         let listener =
             TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, cfg.port))).await?;
-        let router = Router::new().route("/health", get(health));
-        Ok(Self { listener, router })
+        Ok(Self {
+            listener,
+            leptos_options,
+            db_pool,
+        })
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
@@ -27,15 +45,55 @@ impl Server {
     }
 }
 
-async fn health() -> &'static str {
-    "ok"
-}
-
 impl ServerTrait for Server {
-    async fn run(self, cancel: &CancellationToken) -> anyhow::Result<()> {
+    async fn run(
+        self,
+        cancel: &CancellationToken,
+        peers: watch::Receiver<Vec<PeerInfo>>,
+    ) -> anyhow::Result<()> {
         let addr = self.listener.local_addr()?;
+        let Self {
+            listener,
+            leptos_options,
+            db_pool,
+        } = self;
+
+        let routes = generate_route_list(App);
+        let app_state = AppState {
+            leptos_options,
+            db_pool,
+            peers,
+        };
+
+        let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+            .nest("/api/v1", rest::v1_handler())
+            .fallback(file_and_error_handler_with_context::<AppState, _>(
+                {
+                    let app_state = app_state.clone();
+                    move || provide_context(app_state.clone())
+                },
+                shell,
+            ))
+            .split_for_parts();
+
+        let router = router
+            .leptos_routes_with_context(
+                &app_state,
+                routes,
+                {
+                    let app_state = app_state.clone();
+                    move || provide_context(app_state.clone())
+                },
+                {
+                    let app_state = app_state.clone();
+                    move || shell(app_state.leptos_options.clone())
+                },
+            )
+            .with_state(app_state)
+            .merge(SwaggerUi::new("/swagger-ui").url("/apidoc/openapi.json", api));
+
         tracing::info!(%addr, "http server listening");
-        axum::serve(self.listener, self.router)
+        axum::serve(listener, router)
             .with_graceful_shutdown({
                 let cancel = cancel.clone();
                 async move { cancel.cancelled().await }

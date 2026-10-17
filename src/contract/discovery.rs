@@ -1,8 +1,9 @@
 use std::future::Future;
-use std::net::SocketAddr;
 
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+
+use crate::dto::DiscoveredPeer;
 
 pub trait DiscoveryService: Send + Sync {
     fn broadcast(
@@ -13,6 +14,6 @@ pub trait DiscoveryService: Send + Sync {
     fn listen(
         &self,
         cancel: &CancellationToken,
-        tx: mpsc::Sender<SocketAddr>,
+        tx: mpsc::Sender<DiscoveredPeer>,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }

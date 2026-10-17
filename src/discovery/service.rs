@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::contract::discovery::DiscoveryService;
+use crate::dto::DiscoveredPeer;
 
 use super::{Config, Message};
 
@@ -59,7 +60,7 @@ impl DiscoveryService for Service {
     async fn listen(
         &self,
         cancel: &CancellationToken,
-        tx: mpsc::Sender<SocketAddr>,
+        tx: mpsc::Sender<DiscoveredPeer>,
     ) -> anyhow::Result<()> {
         const BUF_SIZE: usize = 1024;
 
@@ -82,9 +83,12 @@ impl DiscoveryService for Service {
                 continue;
             }
 
-            let addr = SocketAddr::from((from.ip(), msg.port()));
-            if tx.send(addr).await.is_err() {
-                return Err(anyhow!("failed to send discovered address"));
+            let peer = DiscoveredPeer {
+                id: *msg.id(),
+                addr: SocketAddr::from((from.ip(), msg.port())),
+            };
+            if tx.send(peer).await.is_err() {
+                return Err(anyhow!("failed to send discovered peer"));
             }
         }
     }
@@ -162,8 +166,8 @@ mod tests {
             .expect("timeout waiting for b")
             .expect("channel b closed");
 
-        assert_eq!(a_seen.port(), B_SERVICE);
-        assert_eq!(b_seen.port(), A_SERVICE);
+        assert_eq!(a_seen.addr.port(), B_SERVICE);
+        assert_eq!(b_seen.addr.port(), A_SERVICE);
 
         cancel.cancel();
     }
