@@ -1,8 +1,8 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::sync::Arc;
 
 use afterplay::contract::server::ServerTrait;
-use afterplay::db;
+use afterplay::database::sqlite;
 use afterplay::dto::DiscoveredPeer;
 use afterplay::http::{Config, Server};
 use anyhow::Context;
@@ -17,21 +17,21 @@ pub struct TestApp {
     handle: Option<JoinHandle<anyhow::Result<()>>>,
     pub client: reqwest::Client,
     peers_tx: watch::Sender<Vec<DiscoveredPeer>>,
-    db_dir: PathBuf,
 }
 
 impl TestApp {
     pub async fn new() -> anyhow::Result<Self> {
-        let db_dir = std::env::temp_dir().join(format!("afterplay-test-{}", Uuid::new_v4()));
-        let db_path = db_dir.join("test.sqlite");
-        let pool = db::connect(&db_path).await.context("db pool")?;
-        db::run_migrations(&db_path).await.context("migrations")?;
+        let sqlite_config = sqlite::Config::for_test();
+        let sqlite = sqlite::Sqlite::new(sqlite_config)
+            .await
+            .context("db pool")?;
+        let sqlite = Arc::new(sqlite);
 
         let leptos_options = leptos::config::get_configuration(Some("Cargo.toml"))
             .context("leptos configuration")?
             .leptos_options;
 
-        let server = Server::new(Config::new(0), leptos_options, pool)
+        let server = Server::new(Config::new(0), leptos_options, sqlite)
             .await
             .context("bind test server")?;
         let addr = server.local_addr().context("local addr")?;
@@ -48,7 +48,6 @@ impl TestApp {
             handle: Some(handle),
             client: reqwest::Client::new(),
             peers_tx,
-            db_dir,
         })
     }
 
@@ -90,6 +89,5 @@ impl Drop for TestApp {
         if let Some(handle) = self.handle.take() {
             handle.abort();
         }
-        let _ = std::fs::remove_dir_all(&self.db_dir);
     }
 }

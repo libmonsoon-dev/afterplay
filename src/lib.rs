@@ -3,7 +3,7 @@ pub mod app;
 #[cfg(feature = "ssr")]
 pub mod contract;
 #[cfg(feature = "ssr")]
-pub mod db;
+pub mod database;
 #[cfg(feature = "ssr")]
 pub mod discovery;
 pub mod dto;

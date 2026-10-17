@@ -10,7 +10,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::contract::server::ServerTrait;
-use crate::db::Pool;
+use crate::database::sqlite::Sqlite;
 use crate::dto::DiscoveredPeer;
 use crate::web::app::{App, shell};
 
@@ -22,21 +22,21 @@ use super::state::AppState;
 pub struct Server {
     listener: TcpListener,
     leptos_options: LeptosOptions,
-    db_pool: Pool,
+    db: std::sync::Arc<Sqlite>,
 }
 
 impl Server {
     pub async fn new(
         cfg: Config,
         leptos_options: LeptosOptions,
-        db_pool: Pool,
+        db: std::sync::Arc<Sqlite>,
     ) -> anyhow::Result<Self> {
         let listener =
             TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, cfg.port))).await?;
         Ok(Self {
             listener,
             leptos_options,
-            db_pool,
+            db,
         })
     }
 
@@ -55,13 +55,13 @@ impl ServerTrait for Server {
         let Self {
             listener,
             leptos_options,
-            db_pool,
+            db,
         } = self;
 
         let routes = generate_route_list(App);
         let app_state = AppState {
             leptos_options,
-            db_pool,
+            db,
             peers,
         };
 

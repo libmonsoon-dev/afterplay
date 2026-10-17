@@ -10,8 +10,6 @@ use crate::contract::discovery::DiscoveryService;
 use crate::contract::server::ServerTrait;
 use crate::dto::DiscoveredPeer;
 
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
-
 pub struct App<Discovery, Server> {
     discovery: Arc<Discovery>,
     server: Server,
@@ -35,6 +33,7 @@ where
         Server: 'static,
     {
         const PEER_CHANNEL_CAPACITY: usize = 1;
+        const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
         let Self { discovery, server } = self;
         let (peers_tx, peers_rx) = mpsc::channel(PEER_CHANNEL_CAPACITY);
         let (snapshots_tx, snapshots_rx) = watch::channel(Vec::new());

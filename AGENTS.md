@@ -53,16 +53,15 @@ The whole tree is currently leptosfmt-clean; keep it that way.
 
 ## Database / migrations
 
-- Migrations in `migrations/` are **embedded at startup** (`src/db.rs::embed_migrations!`, `build.rs` reruns on `migrations/` changes). There is no separate migrate step and no `diesel.toml` / `src/schema.rs` codegen — `diesel` CLI is used only to scaffold migration dirs.
+- Migrations in `migrations/` are **embedded at startup** (`src/database/sqlite/mod.rs::embed_migrations!`, `build.rs` reruns on `migrations/` changes). There is no separate migrate step and no `diesel.toml` / `src/schema.rs` codegen — `diesel` CLI is used only to scaffold migration dirs.
 - `migrations/` is currently empty (only `.gitkeep`); the runtime works fine with zero migrations.
-- DB path: env `AFTERPLAY_DATABASE_URL` wins, else `dirs::data_dir()/afterplay/afterplay.sqlite`. Tests never touch this file.
+- DB path: always `dirs::data_dir()/afterplay/afterplay.sqlite` (`sqlite::Config::new()`; no env override). Tests use an in-memory DB and never touch this file.
 
 ## Run the server without cargo-leptos (verified)
 
 The compiled binary needs Leptos config via env vars (this is how `cargo leptos` passes them):
 
 ```sh
-AFTERPLAY_DATABASE_URL=/tmp/dev.sqlite \
 LEPTOS_OUTPUT_NAME=afterplay LEPTOS_SITE_ROOT=target/site LEPTOS_SITE_PKG_DIR=pkg \
 LEPTOS_SITE_ADDR=127.0.0.1:8888 LEPTOS_RELOAD_PORT=8889 LEPTOS_ENV=DEV \
 ./target/debug/afterplay
@@ -72,7 +71,7 @@ Requires a prior `make build` (or `cargo leptos build`) so `target/site/pkg` exi
 
 ## Architecture notes
 
-- `src/lib.rs` gates modules by feature: only `dto` and `web` compile under `hydrate`; `app`, `contract`, `db`, `discovery`, `http` are `ssr`-only.
+- `src/lib.rs` gates modules by feature: only `dto` and `web` compile under `hydrate`; `app`, `contract`, `database`, `discovery`, `http` are `ssr`-only.
 - `src/main.rs` (ssr) wires `App::new(discovery, http_server)`; `src/app.rs` spawns discovery broadcast/listen, a peer registry, and the HTTP server as tasks, all shut down via a `CancellationToken` (5s join timeout) on SIGINT/SIGHUP/SIGTERM.
 - `src/contract/` holds the `ServerTrait` / `DiscoveryService` traits — they exist so tests can inject mocks; new long-running components should follow this pattern.
 - `src/http/server.rs` composes the axum router: OpenAPI routes nested at `/api`, Swagger UI merged at `/swagger-ui`, Leptos SSR + static files as fallback. New REST handlers go in `src/http/api/v1/` with a `#[utoipa::path]` annotation so they appear in the generated spec.
