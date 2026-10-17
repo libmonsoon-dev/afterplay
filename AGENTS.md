@@ -75,6 +75,6 @@ Requires a prior `make build` (or `cargo leptos build`) so `target/site/pkg` exi
 - `src/lib.rs` gates modules by feature: only `dto` and `web` compile under `hydrate`; `app`, `contract`, `db`, `discovery`, `http` are `ssr`-only.
 - `src/main.rs` (ssr) wires `App::new(discovery, http_server)`; `src/app.rs` spawns discovery broadcast/listen, a peer registry, and the HTTP server as tasks, all shut down via a `CancellationToken` (5s join timeout) on SIGINT/SIGHUP/SIGTERM.
 - `src/contract/` holds the `ServerTrait` / `DiscoveryService` traits — they exist so tests can inject mocks; new long-running components should follow this pattern.
-- `src/http/server.rs` composes the axum router: OpenAPI routes nested at `/api`, Swagger UI merged at `/swagger-ui`, Leptos SSR + static files as fallback. New REST handlers go in `src/http/rest/api/v1/` with a `#[utoipa::path]` annotation so they appear in the generated spec.
+- `src/http/server.rs` composes the axum router: OpenAPI routes nested at `/api`, Swagger UI merged at `/swagger-ui`, Leptos SSR + static files as fallback. New REST handlers go in `src/http/api/v1/` with a `#[utoipa::path]` annotation so they appear in the generated spec.
 - REST handlers currently do not query the DB (pool is wired into `AppState` but unused); when adding queries, note there is no diesel schema module — decide on `diesel::dsl` vs raw SQL explicitly.
 - Frontend style: Sass at `src/web/style/main.sass`, static assets in `public/` (configured via `[package.metadata.leptos]` in `Cargo.toml`).

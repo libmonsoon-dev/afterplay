@@ -15,8 +15,8 @@ use crate::dto::DiscoveredPeer;
 use crate::web::app::{App, shell};
 
 use super::Config;
+use super::api;
 use super::apidoc::ApiDoc;
-use super::rest;
 use super::state::AppState;
 
 pub struct Server {
@@ -66,7 +66,7 @@ impl ServerTrait for Server {
         };
 
         let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
-            .nest("/api", rest::api::router())
+            .nest("/api", api::router())
             .fallback(file_and_error_handler_with_context::<AppState, _>(
                 {
                     let app_state = app_state.clone();

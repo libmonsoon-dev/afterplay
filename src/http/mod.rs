@@ -1,6 +1,6 @@
+mod api;
 mod apidoc;
 mod config;
-mod rest;
 mod server;
 mod state;
 
