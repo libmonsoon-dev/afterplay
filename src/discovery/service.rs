@@ -35,6 +35,14 @@ impl Service {
             listen,
         })
     }
+
+    /// Identity this instance announces over UDP.
+    ///
+    /// Also used as the sync peer id so discovery and sync agree on who a peer
+    /// is.
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
 }
 
 impl DiscoveryService for Service {

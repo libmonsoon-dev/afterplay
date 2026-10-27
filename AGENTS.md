@@ -13,12 +13,13 @@ make lint        # cargo clippy -- -D warnings  (warnings fail the build)
 make fmt         # cargo fmt --check + leptosfmt --check
 make test        # cargo test
 make build       # cargo leptos build  (outputs to target/site)
+make crsqlite    # builds target/crsqlite/<target>/libcrsqlite.a (required before building)
 make dev-server  # cargo leptos watch  (http 127.0.0.1:8888, reload 8889)
 make dev         # cargo-watch: checks BOTH feature combos on change
 make migration MIGRATION_NAME=add_foo
 ```
 
-Required external tools (all in `~/.cargo/bin`): `cargo-leptos`, `leptosfmt`, `cargo-watch`, `diesel`. The `wasm32-unknown-unknown` target must be installed for the hydrate build.
+Required external tools (all in `~/.cargo/bin`): `cargo-leptos`, `leptosfmt`, `cargo-watch`, `diesel`. The `wasm32-unknown-unknown` target must be installed for the hydrate build, and the `nightly-2023-10-05` toolchain (plus its target for cross builds) for `make crsqlite`.
 
 ### The one big gotcha: two feature halves
 
@@ -44,12 +45,23 @@ The whole tree is currently leptosfmt-clean; keep it that way.
 
 ## Tests
 
-- Fast and self-contained — no external services, no Docker. `cargo test` runs 2 unit tests (`src/app.rs`, mock-based) plus 4 integration tests in `tests/api/` in ~0.01s.
+- Fast and self-contained — no external services, no Docker. `cargo test` runs the `src/` unit tests plus 6 integration tests in `tests/api/`, all in well under a second.
 - Integration tests boot a real axum server on port 0 with a temp SQLite DB per test and run embedded migrations (`tests/api/common.rs::TestApp`). No fixture setup needed.
 - Test target name is `api` (from `tests/api/main.rs`):
   - single test: `cargo test --test api health` or `cargo test serves_health`
   - remember tests only exercise the `ssr` half.
+- Every integration test boots the DB, and `TestApp::new` calls `Sqlite::site_id()`, so the statically linked cr-sqlite is exercised on every run.
 - When testing (especially manual/curl smoke tests), **assume the dev server is already running** on `127.0.0.1:8888` — do not start or restart it yourself; just hit it.
+
+## cr-sqlite is linked statically
+
+- Sources live in the `vendor/cr-sqlite` submodule, pinned to tag `v0.16.3` (nested submodule `core/rs/sqlite-rs-embedded` — `git submodule update --init --recursive`).
+- `make crsqlite` produces `target/crsqlite/<target>/libcrsqlite.a`: cr-sqlite's Rust staticlib plus its C shim (`crsqlite.c`, `changes-vtab.c`, `ext-data.c`). `build.rs` links it as `-lcrsqlite` and panics with a `make crsqlite` hint if the archive is missing.
+- The Makefile copies the sources to a scratch dir before building. That is mandatory: the pinned `nightly-2023-10-05` cargo (1.75) walks up the tree, finds this crate's `edition = "2024"` manifest and dies. The scratch copy is also where the vendored `#[lang = "eh_personality"]` is stripped, otherwise it collides with std's own.
+- Build flags are fixed: `--locked --features static,omit_load_extension` and `CRSQLITE_COMMIT_SHA` (the vendored commit). Without `--locked` the old cargo resolves `home 0.5.12` and fails; without the features ~70 `invoke_sqlite!` errors appear.
+- There is no `.so`/`.dll` and no `dlopen` any more — the old runtime lookup, `libloading` and the `AFTERPLAY_CRSQLITE` env var are gone.
+- Initialization (`src/database/sqlite/crsqlite.rs`) uses `sqlite3_auto_extension` around a single `diesel::establish()` call, then resets it. `diesel::SqliteConnection` exposes no raw `sqlite3*`, so per-connection init is impossible. cr-sqlite keeps prepared statements alive and `SqliteConnection::drop` panics when it cannot close a connection, hence the dedicated connection.
+- Windows: the Rust half cross-compiles (`rustup target add --toolchain nightly-2023-10-05 x86_64-pc-windows-gnu`, `make crsqlite CRSQLITE_TARGET=x86_64-pc-windows-gnu`), but the final link is **unverified** — it needs mingw-w64, which was not available. Keep the code platform-neutral; check it in CI before claiming Windows support.
 
 ## Database / migrations
 

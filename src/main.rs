@@ -4,7 +4,9 @@ async fn main() -> anyhow::Result<()> {
     use std::sync::Arc;
 
     use tokio::signal::unix::{SignalKind, signal};
+    use tokio::sync::RwLock;
 
+    use afterplay::sync::{SyncController, SyncIdentity};
     use afterplay::{app::App, database::sqlite, discovery, http};
 
     tracing_subscriber::fmt::init();
@@ -16,12 +18,23 @@ async fn main() -> anyhow::Result<()> {
     let server_cfg = http::Config::new(http::DEFAULT_PORT);
     let discovery_cfg = discovery::Config::new(server_cfg.port, discovery::DEFAULT_PORT);
     let discovery = discovery::Service::new(discovery_cfg).await?;
+
+    let sync = Arc::new(RwLock::new(SyncController::new(SyncIdentity {
+        peer_id: discovery.id(),
+        site_id: sqlite.site_id().await?,
+    })));
     let leptos_options = leptos::config::get_configuration(None)
         .expect("leptos configuration")
         .leptos_options;
-    let server = http::Server::new(server_cfg, leptos_options, sqlite.clone()).await?;
+    let server = http::Server::new(
+        server_cfg,
+        leptos_options,
+        Arc::clone(&sqlite),
+        Arc::clone(&sync),
+    )
+    .await?;
 
-    let app = App::new(discovery, server);
+    let app = App::new(discovery, server, Arc::clone(&sqlite), sync);
     let cancel = tokio_util::sync::CancellationToken::new();
 
     let mut interrupt = signal(SignalKind::interrupt())?;

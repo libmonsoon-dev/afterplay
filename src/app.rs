@@ -2,17 +2,21 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{RwLock, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::contract::discovery::DiscoveryService;
 use crate::contract::server::ServerTrait;
+use crate::database::sqlite::Sqlite;
 use crate::dto::DiscoveredPeer;
+use crate::sync::{SyncController, manager};
 
 pub struct App<Discovery, Server> {
     discovery: Arc<Discovery>,
     server: Server,
+    db: Arc<Sqlite>,
+    sync: Arc<RwLock<SyncController>>,
 }
 
 impl<Discovery, Server> App<Discovery, Server>
@@ -20,10 +24,17 @@ where
     Discovery: DiscoveryService,
     Server: ServerTrait,
 {
-    pub fn new(discovery: Discovery, server: Server) -> Self {
+    pub fn new(
+        discovery: Discovery,
+        server: Server,
+        db: Arc<Sqlite>,
+        sync: Arc<RwLock<SyncController>>,
+    ) -> Self {
         Self {
             discovery: Arc::new(discovery),
             server,
+            db,
+            sync,
         }
     }
 
@@ -34,7 +45,12 @@ where
     {
         const PEER_CHANNEL_CAPACITY: usize = 1;
         const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
-        let Self { discovery, server } = self;
+        let Self {
+            discovery,
+            server,
+            db,
+            sync,
+        } = self;
         let (peers_tx, peers_rx) = mpsc::channel(PEER_CHANNEL_CAPACITY);
         let (snapshots_tx, snapshots_rx) = watch::channel(Vec::new());
         let handles = vec![
@@ -48,6 +64,12 @@ where
                 peers_tx,
             )),
             tokio::spawn(Self::run_peer_registry(peers_rx, snapshots_tx)),
+            tokio::spawn(manager::run(
+                Arc::clone(&db),
+                snapshots_rx.clone(),
+                Arc::clone(&sync),
+                cancel.clone(),
+            )),
             tokio::spawn(Self::run_server(server, cancel.clone(), snapshots_rx)),
         ];
 
@@ -60,6 +82,10 @@ where
         };
         if tokio::time::timeout(SHUTDOWN_TIMEOUT, join).await.is_err() {
             tracing::warn!("discovery tasks did not shut down within timeout");
+        }
+
+        if let Err(err) = db.finalize().await {
+            tracing::warn!(?err, "failed to finalize cr-sqlite");
         }
     }
 
@@ -178,6 +204,17 @@ mod tests {
     #[tokio::test]
     async fn starts_all_tasks_and_joins_on_cancel() {
         let state = Arc::new(State::default());
+        let db = Arc::new(
+            crate::database::sqlite::Sqlite::new(crate::database::sqlite::Config::for_test())
+                .await
+                .expect("test database"),
+        );
+        let sync = Arc::new(RwLock::new(SyncController::new(
+            crate::sync::SyncIdentity {
+                peer_id: Uuid::new_v4(),
+                site_id: vec![0; 16],
+            },
+        )));
         let app = App::new(
             MockDiscovery {
                 state: Arc::clone(&state),
@@ -185,6 +222,8 @@ mod tests {
             MockServer {
                 state: Arc::clone(&state),
             },
+            db,
+            sync,
         );
         let cancel = CancellationToken::new();
 

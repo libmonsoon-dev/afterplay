@@ -5,8 +5,9 @@ use afterplay::contract::server::ServerTrait;
 use afterplay::database::sqlite;
 use afterplay::dto::DiscoveredPeer;
 use afterplay::http::{Config, Server};
+use afterplay::sync::{SyncController, SyncIdentity};
 use anyhow::Context;
-use tokio::sync::watch;
+use tokio::sync::{RwLock, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -27,11 +28,16 @@ impl TestApp {
             .context("db pool")?;
         let sqlite = Arc::new(sqlite);
 
+        let sync = Arc::new(RwLock::new(SyncController::new(SyncIdentity {
+            peer_id: Uuid::new_v4(),
+            site_id: sqlite.site_id().await.context("site id")?,
+        })));
+
         let leptos_options = leptos::config::get_configuration(Some("Cargo.toml"))
             .context("leptos configuration")?
             .leptos_options;
 
-        let server = Server::new(Config::new(0), leptos_options, sqlite)
+        let server = Server::new(Config::new(0), leptos_options, sqlite, sync)
             .await
             .context("bind test server")?;
         let addr = server.local_addr().context("local addr")?;

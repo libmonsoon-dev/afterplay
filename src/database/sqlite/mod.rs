@@ -1,17 +1,17 @@
 pub mod config;
 
+mod changes;
+
 pub use config::{Config, Location};
 
-use diesel::Connection as _;
-use diesel_async::pooled_connection::AsyncDieselConnectionManager;
-use diesel_async::pooled_connection::deadpool::Pool;
+use diesel::Connection;
 use diesel_async::sync_connection_wrapper::SyncConnectionWrapper;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
-
-pub type Connection = SyncConnectionWrapper<diesel::SqliteConnection>;
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 pub struct Sqlite {
-    pool: Pool<Connection>,
+    conn: Arc<Mutex<SyncConnectionWrapper<diesel::SqliteConnection>>>,
 }
 
 impl Sqlite {
@@ -29,32 +29,51 @@ impl Sqlite {
             Location::Memory { url } => url.as_str(),
         };
 
-        let url_for_migrations = url.to_string();
-        let applied: Vec<String> = tokio::task::spawn_blocking(move || {
-            let mut conn = diesel::SqliteConnection::establish(&url_for_migrations)?;
-            let applied = conn
-                .run_pending_migrations(MIGRATIONS)
-                .map_err(|err| anyhow::anyhow!("run migrations: {err}"))?
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>();
-            Ok::<_, anyhow::Error>(applied)
+        let url = url.to_string();
+        let conn = tokio::task::spawn_blocking(move || {
+            let mut conn = diesel::SqliteConnection::establish(&url)?;
+            conn.run_pending_migrations(MIGRATIONS)
+                .map_err(|err| anyhow::anyhow!("run migrations: {err}"))?;
+            Ok::<_, anyhow::Error>(conn)
         })
         .await??;
 
-        if applied.is_empty() {
-            tracing::debug!(url = %url, "database is up to date, no pending migrations");
-        } else {
-            tracing::info!(
-                url = %url,
-                count = applied.len(),
-                migrations = ?applied,
-                "applied database migrations"
-            );
-        }
+        Ok(Self {
+            conn: Arc::new(Mutex::new(SyncConnectionWrapper::new(conn))),
+        })
+    }
 
-        let manager = AsyncDieselConnectionManager::<Connection>::new(url);
-        let pool = Pool::builder(manager).build()?;
-        Ok(Self { pool })
+    pub async fn site_id(&self) -> anyhow::Result<Vec<u8>> {
+        let mut conn = self.conn.lock().await;
+        changes::site_id(&mut conn).await
+    }
+
+    pub async fn db_version(&self) -> anyhow::Result<i64> {
+        let mut conn = self.conn.lock().await;
+        changes::db_version(&mut conn).await
+    }
+
+    pub async fn changes_since(
+        &self,
+        since: i64,
+        exclude_site: &[u8],
+    ) -> anyhow::Result<Vec<crate::sync::protocol::Change>> {
+        let mut conn = self.conn.lock().await;
+        let exclude_site = exclude_site.to_vec();
+        changes::changes_since(&mut conn, since, &exclude_site).await
+    }
+
+    pub async fn apply_changes(
+        &self,
+        changes: &[crate::sync::protocol::Change],
+    ) -> anyhow::Result<usize> {
+        let mut conn = self.conn.lock().await;
+        let changes = changes.to_vec();
+        changes::apply_changes(&mut conn, &changes).await
+    }
+
+    pub async fn finalize(&self) -> anyhow::Result<()> {
+        let mut conn = self.conn.lock().await;
+        changes::finalize(&mut conn).await
     }
 }

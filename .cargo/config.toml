@@ -1,0 +1,2 @@
+[env]
+LIBSQLITE3_FLAGS = "SQLITE_EXTRA_INIT=core_init"

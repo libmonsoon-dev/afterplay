@@ -1,0 +1,3 @@
+[submodule "vendor/cr-sqlite"]
+	path = vendor/cr-sqlite
+	url = https://github.com/vlcn-io/cr-sqlite.git

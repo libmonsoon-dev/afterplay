@@ -9,4 +9,6 @@ pub mod discovery;
 pub mod dto;
 #[cfg(feature = "ssr")]
 pub mod http;
+#[cfg(feature = "ssr")]
+pub mod sync;
 pub mod web;
