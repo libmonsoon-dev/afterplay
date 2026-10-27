@@ -6,7 +6,6 @@
 use diesel::SqliteConnection;
 use diesel::sql_types;
 use diesel::{QueryableByName, sql_query};
-use diesel_async::RunQueryDsl as _;
 use diesel_async::sync_connection_wrapper::SyncConnectionWrapper;
 
 use crate::sync::protocol::{Change, SyncValue};
@@ -161,26 +160,15 @@ pub async fn apply_changes(
     conn: &mut SyncConnectionWrapper<SqliteConnection>,
     changes: &[Change],
 ) -> anyhow::Result<usize> {
-    diesel_async::RunQueryDsl::execute(sql_query("BEGIN IMMEDIATE"), conn).await?;
-    let result = async {
+    conn.immediate_transaction(async |conn| {
         let mut applied = 0usize;
         for change in changes {
             apply_one(conn, change).await?;
             applied += 1;
         }
         Ok::<usize, anyhow::Error>(applied)
-    }
-    .await;
-    match result {
-        Ok(applied) => {
-            diesel_async::RunQueryDsl::execute(sql_query("COMMIT"), conn).await?;
-            Ok(applied)
-        }
-        Err(err) => {
-            let _ = diesel_async::RunQueryDsl::execute(sql_query("ROLLBACK"), conn).await;
-            Err(err)
-        }
-    }
+    })
+    .await
 }
 
 pub async fn finalize(conn: &mut SyncConnectionWrapper<SqliteConnection>) -> anyhow::Result<()> {
