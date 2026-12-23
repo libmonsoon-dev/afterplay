@@ -31,4 +31,12 @@ impl Config {
             },
         }
     }
+
+    /// Filesystem path of the database file, if this config points to a file.
+    pub fn file_path(&self) -> Option<PathBuf> {
+        let Location::File { url } = &self.location else {
+            return None;
+        };
+        url.strip_prefix("sqlite://").map(PathBuf::from)
+    }
 }

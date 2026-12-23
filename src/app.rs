@@ -6,6 +6,7 @@ use tokio::sync::{RwLock, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::backup;
 use crate::contract::discovery::DiscoveryService;
 use crate::contract::server::ServerTrait;
 use crate::database::sqlite::Sqlite;
@@ -18,6 +19,7 @@ pub struct App<Discovery, Server> {
     server: Server,
     db: Arc<Sqlite>,
     sync: Arc<RwLock<SyncController>>,
+    backup: Option<backup::Config>,
 }
 
 impl<Discovery, Server> App<Discovery, Server>
@@ -30,12 +32,14 @@ where
         server: Server,
         db: Arc<Sqlite>,
         sync: Arc<RwLock<SyncController>>,
+        backup: Option<backup::Config>,
     ) -> Self {
         Self {
             discovery: Arc::new(discovery),
             server,
             db,
             sync,
+            backup,
         }
     }
 
@@ -51,10 +55,11 @@ where
             server,
             db,
             sync,
+            backup,
         } = self;
         let (peers_tx, peers_rx) = mpsc::channel(PEER_CHANNEL_CAPACITY);
         let (snapshots_tx, snapshots_rx) = watch::channel(Vec::new());
-        let handles = vec![
+        let mut handles = vec![
             tokio::spawn(Self::run_discovery_broadcast(
                 Arc::clone(&discovery),
                 cancel.clone(),
@@ -77,6 +82,9 @@ where
             )),
             tokio::spawn(Self::run_server(server, cancel.clone(), snapshots_rx)),
         ];
+        if let Some(cfg) = backup {
+            handles.push(tokio::spawn(backup::run(cfg, cancel.clone())));
+        }
 
         cancel.cancelled().await;
 
@@ -229,6 +237,7 @@ mod tests {
             },
             db,
             sync,
+            None,
         );
         let cancel = CancellationToken::new();
 

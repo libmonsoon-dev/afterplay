@@ -7,11 +7,12 @@ async fn main() -> anyhow::Result<()> {
     use tokio::sync::RwLock;
 
     use afterplay::sync::{SyncController, SyncIdentity};
-    use afterplay::{app::App, database::sqlite, discovery, http};
+    use afterplay::{app::App, backup, database::sqlite, discovery, http};
 
     tracing_subscriber::fmt::init();
 
     let sqlite_config = sqlite::Config::new()?;
+    let backup_cfg = sqlite_config.file_path().map(backup::Config::new);
     let sqlite = sqlite::Sqlite::new(sqlite_config).await?;
     let sqlite = Arc::new(sqlite);
 
@@ -34,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
     )
     .await?;
 
-    let app = App::new(discovery, server, Arc::clone(&sqlite), sync);
+    let app = App::new(discovery, server, Arc::clone(&sqlite), sync, backup_cfg);
     let cancel = tokio_util::sync::CancellationToken::new();
 
     let mut interrupt = signal(SignalKind::interrupt())?;
