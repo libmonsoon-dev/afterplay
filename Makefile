@@ -46,6 +46,8 @@ migration:
 test:
 	cargo test
 
+pre-commit: fmt lint test
+
 # Builds target/crsqlite/<target>/libcrsqlite.a, which `build.rs` links into the binary.
 # Run once, and again whenever the vendored cr-sqlite sources change.
 #

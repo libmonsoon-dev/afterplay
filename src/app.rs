@@ -11,6 +11,7 @@ use crate::contract::server::ServerTrait;
 use crate::database::sqlite::Sqlite;
 use crate::dto::DiscoveredPeer;
 use crate::sync::{SyncController, manager};
+use crate::youtube;
 
 pub struct App<Discovery, Server> {
     discovery: Arc<Discovery>,
@@ -68,6 +69,10 @@ where
                 Arc::clone(&db),
                 snapshots_rx.clone(),
                 Arc::clone(&sync),
+                cancel.clone(),
+            )),
+            tokio::spawn(youtube::refresh::run_token_refresh(
+                Arc::clone(&db),
                 cancel.clone(),
             )),
             tokio::spawn(Self::run_server(server, cancel.clone(), snapshots_rx)),

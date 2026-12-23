@@ -18,6 +18,51 @@ pub struct TestApp {
     handle: Option<JoinHandle<anyhow::Result<()>>>,
     pub client: reqwest::Client,
     peers_tx: watch::Sender<Vec<DiscoveredPeer>>,
+    finalize: FinalizeGuard,
+}
+
+/// cr-sqlite keeps prepared statements alive, so diesel panics when the last
+/// connection is closed without `crsql_finalize()`. `Sqlite::drop` uses a
+/// detached blocking task that can be cancelled during runtime teardown, so
+/// tests own a guard that finalizes synchronously on the panic path too.
+struct FinalizeGuard {
+    sqlite: Option<Arc<sqlite::Sqlite>>,
+}
+
+impl FinalizeGuard {
+    fn new(sqlite: Arc<sqlite::Sqlite>) -> Self {
+        Self { sqlite: Some(sqlite) }
+    }
+
+    async fn finalize(&mut self) -> anyhow::Result<()> {
+        let Some(sqlite) = self.sqlite.take() else {
+            return Ok(());
+        };
+        let result = sqlite.finalize().await;
+        drop(sqlite);
+        result
+    }
+}
+
+impl Drop for FinalizeGuard {
+    fn drop(&mut self) {
+        let Some(sqlite) = self.sqlite.take() else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        // `Drop` cannot await, so drive finalize on the current runtime from a
+        // separate OS thread and join it before the connection can be dropped.
+        let thread = std::thread::spawn(move || {
+            handle.block_on(async move {
+                if let Err(err) = sqlite.finalize().await {
+                    tracing::warn!(?err, "failed to finalize cr-sqlite on test teardown");
+                }
+            });
+        });
+        let _ = thread.join();
+    }
 }
 
 impl TestApp {
@@ -37,7 +82,7 @@ impl TestApp {
             .context("leptos configuration")?
             .leptos_options;
 
-        let server = Server::new(Config::new(0), leptos_options, sqlite, sync)
+        let server = Server::new(Config::new(0), leptos_options, Arc::clone(&sqlite), sync)
             .await
             .context("bind test server")?;
         let addr = server.local_addr().context("local addr")?;
@@ -54,6 +99,7 @@ impl TestApp {
             handle: Some(handle),
             client: reqwest::Client::new(),
             peers_tx,
+            finalize: FinalizeGuard::new(sqlite),
         })
     }
 
@@ -86,6 +132,10 @@ impl TestApp {
         if let Some(handle) = self.handle.take() {
             let _ = handle.await;
         }
+        self.finalize
+            .finalize()
+            .await
+            .expect("finalize cr-sqlite before shutdown");
     }
 }
 

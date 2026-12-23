@@ -12,7 +12,7 @@ body
 h1
   margin-top: 0
 
-table.peers
+table.peers, .settings table
   border-collapse: collapse
   width: 100%
 
@@ -27,6 +27,30 @@ table.peers
   td.empty
     color: #777
     text-align: center
+
+.settings
+  margin-top: 2rem
+
+  h2
+    margin-bottom: 0.75rem
+
+  input
+    width: 100%
+    box-sizing: border-box
+    padding: 0.25rem 0.4rem
+    font: inherit
+
+  button
+    font: inherit
+    padding: 0.25rem 0.75rem
+
+  .row-status
+    margin-left: 0.5rem
+    color: #b00020
+
+.page-status
+  min-height: 1.25rem
+  color: #2e7d32
 
 p.error
   color: #b00020

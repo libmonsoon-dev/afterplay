@@ -28,7 +28,13 @@ diesel = { version = "2.3", features = ["sqlite"], optional = true }
 libsqlite3-sys = { version = "0.38", features = ["bundled"], optional = true }
 diesel-async = { version = "0.9", features = ["sqlite", "sync-connection-wrapper"], optional = true }
 diesel_migrations = { version = "2.3", features = ["sqlite"], optional = true }
-futures-executor = { version = "0.3", optional = true }
+async-trait = { version = "0.1", optional = true }
+chrono = { version = "0.4", features = ["serde"], optional = true }
+urlencoding = { version = "2.1", optional = true }
+reqwest = { version = "0.12", default-features = false, features = [
+ "json",
+ "rustls-tls",
+], optional = true }
 dirs = { version = "5", optional = true }
 utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"], optional = true }
 utoipa-swagger-ui = { version = "9", features = ["axum"], optional = true }
@@ -66,11 +72,14 @@ ssr = [
  "dep:libsqlite3-sys",
  "dep:diesel-async",
  "dep:diesel_migrations",
- "dep:futures-executor",
  "dep:dirs",
  "dep:utoipa",
  "dep:utoipa-swagger-ui",
  "dep:utoipa-axum",
+ "dep:async-trait",
+ "dep:chrono",
+ "dep:urlencoding",
+ "dep:reqwest",
  "leptos/ssr",
  "leptos_meta/ssr",
  "leptos_router/ssr",

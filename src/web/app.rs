@@ -1,11 +1,11 @@
 use leptos::prelude::*;
 use leptos_meta::{MetaTags, Stylesheet, Title, provide_meta_context};
 use leptos_router::{
-    StaticSegment,
+    SsrMode, StaticSegment,
     components::{Route, Router, Routes},
 };
 
-use crate::web::page::{HomePage, NotFound};
+use crate::web::page::{HomePage, LoginPage, NotFound, SettingsPage};
 
 pub fn shell(options: LeptosOptions) -> impl IntoView {
     view! {
@@ -35,7 +35,12 @@ pub fn App() -> impl IntoView {
         <Router>
             <main class="main-content">
                 <Routes fallback=NotFound>
-                    <Route path=StaticSegment("") view=HomePage />
+                    // Async SSR awaits the sign-in resource before sending headers,
+                    // so <Redirect> can set a real HTTP status instead of a streamed
+                    // client-side redirect.
+                    <Route path=StaticSegment("") view=HomePage ssr=SsrMode::Async />
+                    <Route path=StaticSegment("login") view=LoginPage />
+                    <Route path=StaticSegment("settings") view=SettingsPage />
                 </Routes>
             </main>
         </Router>

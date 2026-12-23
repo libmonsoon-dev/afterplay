@@ -9,6 +9,9 @@ pub mod discovery;
 pub mod dto;
 #[cfg(feature = "ssr")]
 pub mod http;
+pub mod settings_keys;
 #[cfg(feature = "ssr")]
 pub mod sync;
 pub mod web;
+#[cfg(feature = "ssr")]
+pub mod youtube;
