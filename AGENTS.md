@@ -17,7 +17,12 @@ make crsqlite    # builds target/crsqlite/<target>/libcrsqlite.a (required befor
 make dev-server  # cargo leptos watch  (http 127.0.0.1:8888, reload 8889)
 make dev         # cargo-watch: checks BOTH feature combos on change
 make migration MIGRATION_NAME=add_foo
+make pre-commit  # fmt + lint + test (run before considering a task done)
 ```
+
+## Task workflow
+
+- When finishing a task, run `make pre-commit` and fix any reported errors before considering the work done.
 
 Required external tools (all in `~/.cargo/bin`): `cargo-leptos`, `leptosfmt`, `cargo-watch`, `diesel`. The `wasm32-unknown-unknown` target must be installed for the hydrate build, and the `nightly-2023-10-05` toolchain (plus its target for cross builds) for `make crsqlite`.
 

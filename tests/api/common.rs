@@ -31,7 +31,9 @@ struct FinalizeGuard {
 
 impl FinalizeGuard {
     fn new(sqlite: Arc<sqlite::Sqlite>) -> Self {
-        Self { sqlite: Some(sqlite) }
+        Self {
+            sqlite: Some(sqlite),
+        }
     }
 
     async fn finalize(&mut self) -> anyhow::Result<()> {

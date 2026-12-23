@@ -107,6 +107,7 @@ fn PeerTable(peers: Vec<DiscoveredPeer>) -> impl IntoView {
 #[server]
 async fn is_authenticated() -> Result<bool, AppError> {
     use crate::database::repository::{SettingsRepo, SettingsRepoImpl};
+    use crate::settings_keys::SettingsKey;
 
     let state = crate::web::utils::expect_app_state();
     let settings = SettingsRepoImpl::new(std::sync::Arc::clone(&state.db));

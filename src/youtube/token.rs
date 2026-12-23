@@ -79,10 +79,7 @@ pub async fn refresh_access_token(
     .await
 }
 
-async fn post_token(
-    client: &reqwest::Client,
-    params: &[(&str, &str)],
-) -> Result<TokenResponse> {
+async fn post_token(client: &reqwest::Client, params: &[(&str, &str)]) -> Result<TokenResponse> {
     let response = client
         .post(TOKEN_ENDPOINT)
         .form(params)
@@ -167,9 +164,7 @@ pub async fn stored_expires_at<S: SettingsRepo + Sync>(repo: &S) -> Result<Optio
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        REFRESH_MARGIN_SECS, TokenResponse, expires_at, is_invalid_grant, needs_refresh,
-    };
+    use super::{REFRESH_MARGIN_SECS, TokenResponse, expires_at, is_invalid_grant, needs_refresh};
 
     #[test]
     fn expires_at_adds_the_lifetime() {
@@ -192,7 +187,9 @@ mod tests {
 
     #[test]
     fn detects_invalid_grant_only() {
-        assert!(is_invalid_grant(r#"token endpoint returned 400 Bad Request: {"error":"invalid_grant"}"#));
+        assert!(is_invalid_grant(
+            r#"token endpoint returned 400 Bad Request: {"error":"invalid_grant"}"#
+        ));
         assert!(!is_invalid_grant(
             r#"token endpoint returned 500 Internal Server Error: {"error":"backend_error"}"#
         ));
