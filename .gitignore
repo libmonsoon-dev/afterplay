@@ -1,2 +1,4 @@
 .idea
 /target
+
+migrations/.diesel_lock
