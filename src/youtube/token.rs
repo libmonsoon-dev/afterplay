@@ -21,9 +21,17 @@ pub struct TokenResponse {
 }
 
 pub fn http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .build()
-        .context("build http client")
+    http_client_with_proxy(None)
+}
+
+/// Builds an HTTP client, optionally routing all traffic through a proxy URL
+/// such as `socks5://127.0.0.1:1080` or `http://proxy:8080`.
+pub fn http_client_with_proxy(proxy: Option<&str>) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder();
+    if let Some(proxy) = proxy.map(str::trim).filter(|proxy| !proxy.is_empty()) {
+        builder = builder.proxy(reqwest::Proxy::all(proxy).context("parse proxy url")?);
+    }
+    builder.build().context("build http client")
 }
 
 pub fn now_ts() -> i64 {
@@ -217,5 +225,18 @@ mod tests {
         assert_eq!(parsed.access_token, "ya29.b");
         assert_eq!(parsed.refresh_token, None);
         assert_eq!(parsed.expires_in, Some(3599));
+    }
+
+    #[test]
+    fn builds_a_client_with_and_without_a_proxy() {
+        assert!(super::http_client_with_proxy(None).is_ok());
+        assert!(super::http_client_with_proxy(Some("   ")).is_ok());
+        assert!(super::http_client_with_proxy(Some("socks5://127.0.0.1:1080")).is_ok());
+        assert!(super::http_client_with_proxy(Some("http://127.0.0.1:8080")).is_ok());
+    }
+
+    #[test]
+    fn rejects_an_invalid_proxy_url() {
+        assert!(super::http_client_with_proxy(Some("not a proxy url")).is_err());
     }
 }

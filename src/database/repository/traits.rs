@@ -31,13 +31,14 @@ pub struct YoutubeVideo {
 pub trait YoutubeRepo {
     async fn replace_subscriptions(&self, channel_ids: &[String]) -> Result<()>;
     async fn upsert_channels(&self, channels: &[YoutubeChannel]) -> Result<()>;
+    async fn get_channel(&self, channel_id: &str) -> Result<Option<YoutubeChannel>>;
     async fn get_all_subscribed_channel_ids(&self) -> Result<Vec<String>>;
     async fn insert_missing_videos(&self, videos: &[YoutubeVideo]) -> Result<usize>;
     async fn list_videos(&self, include_seen: bool) -> Result<Vec<YoutubeVideo>>;
     async fn mark_seen(&self, video_id: &str) -> Result<()>;
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YoutubeChannel {
     pub channel_id: String,
     pub title: Option<String>,

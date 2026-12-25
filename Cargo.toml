@@ -31,9 +31,11 @@ diesel_migrations = { version = "2.3", features = ["sqlite"], optional = true }
 async-trait = { version = "0.1", optional = true }
 chrono = { version = "0.4", features = ["serde"], optional = true }
 urlencoding = { version = "2.1", optional = true }
+url = { version = "2", optional = true }
 reqwest = { version = "0.12", default-features = false, features = [
  "json",
  "rustls-tls",
+ "socks",
 ], optional = true }
 dirs = { version = "5", optional = true }
 utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"], optional = true }
@@ -41,6 +43,7 @@ utoipa-swagger-ui = { version = "9", features = ["axum"], optional = true }
 utoipa-axum = { version = "=0.2.0", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
 getrandom = { version = "0.2", optional = true }
 
 [dev-dependencies]
@@ -54,6 +57,7 @@ default = ["ssr"]
 hydrate = [
  "dep:console_error_panic_hook",
  "dep:wasm-bindgen",
+ "dep:js-sys",
  "dep:getrandom",
  "leptos/hydrate",
  "uuid/js",
@@ -79,6 +83,7 @@ ssr = [
  "dep:async-trait",
  "dep:chrono",
  "dep:urlencoding",
+ "dep:url",
  "dep:reqwest",
  "leptos/ssr",
  "leptos_meta/ssr",

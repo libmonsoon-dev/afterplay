@@ -36,3 +36,22 @@ impl From<anyhow::Error> for AppError {
         Self::new(err.to_string())
     }
 }
+
+/// Video metadata staged on the subscriptions page before being saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoDetails {
+    pub video_id: String,
+    pub channel_id: String,
+    pub channel_title: String,
+    pub channel_thumbnail_url: Option<String>,
+    pub title: String,
+    pub thumbnail_url: Option<String>,
+    pub published_at: Option<i64>,
+}
+
+/// One row of the subscriptions staging table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StagedVideo {
+    pub details: VideoDetails,
+    pub checked: bool,
+}

@@ -53,6 +53,26 @@ impl YoutubeRepo for YoutubeRepoImpl {
         Ok(())
     }
 
+    async fn get_channel(&self, channel_id: &str) -> Result<Option<YoutubeChannel>> {
+        let mut conn = self.db.conn.lock().await;
+        let result = diesel::sql_query(
+            "SELECT channel_id, title, thumbnail_url, uploads_playlist_id FROM youtube_channels WHERE channel_id = ?",
+        )
+        .bind::<diesel::sql_types::Text, _>(channel_id)
+        .get_result::<YoutubeChannelRow>(&mut *conn)
+        .await;
+        match result {
+            Ok(row) => Ok(Some(YoutubeChannel {
+                channel_id: row.channel_id,
+                title: row.title,
+                thumbnail_url: row.thumbnail_url,
+                uploads_playlist_id: row.uploads_playlist_id,
+            })),
+            Err(diesel::result::Error::NotFound) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
     async fn get_all_subscribed_channel_ids(&self) -> Result<Vec<String>> {
         let mut conn = self.db.conn.lock().await;
         let results: Vec<ChannelIdRow> = diesel::sql_query(
@@ -115,6 +135,18 @@ impl YoutubeRepo for YoutubeRepoImpl {
             .await?;
         Ok(())
     }
+}
+
+#[derive(QueryableByName)]
+struct YoutubeChannelRow {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    channel_id: String,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    title: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    thumbnail_url: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    uploads_playlist_id: Option<String>,
 }
 
 #[derive(QueryableByName)]

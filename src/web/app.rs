@@ -5,7 +5,7 @@ use leptos_router::{
     components::{Route, Router, Routes},
 };
 
-use crate::web::page::{HomePage, LoginPage, NotFound, SettingsPage};
+use crate::web::page::{HomePage, LoginPage, NotFound, SettingsPage, SubscriptionsPage};
 
 pub fn shell(options: LeptosOptions) -> impl IntoView {
     view! {
@@ -41,6 +41,7 @@ pub fn App() -> impl IntoView {
                     <Route path=StaticSegment("") view=HomePage ssr=SsrMode::Async />
                     <Route path=StaticSegment("login") view=LoginPage />
                     <Route path=StaticSegment("settings") view=SettingsPage />
+                    <Route path=StaticSegment("subscriptions") view=SubscriptionsPage />
                 </Routes>
             </main>
         </Router>
