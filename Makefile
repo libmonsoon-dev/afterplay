@@ -48,6 +48,9 @@ test:
 
 pre-commit: fmt lint test
 
+crsqlite-src:
+	git submodule update --init --recursive
+
 # Builds target/crsqlite/<target>/libcrsqlite.a, which `build.rs` links into the binary.
 # Run once, and again whenever the vendored cr-sqlite sources change.
 #
@@ -57,7 +60,7 @@ pre-commit: fmt lint test
 #
 # The scratch copy also lets us drop cr-sqlite's `eh_personality` definition,
 # which would otherwise collide with the one std provides.
-crsqlite:
+crsqlite: crsqlite-src
 	@set -eu; \
 	build=$$(mktemp -d); \
 	trap 'rm -rf "$$build"' EXIT; \
