@@ -4,6 +4,7 @@ mod changes;
 
 pub use config::{Config, Location};
 
+use anyhow::Context;
 use diesel::{Connection, RunQueryDsl};
 use diesel_async::sync_connection_wrapper::SyncConnectionWrapper;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
@@ -18,20 +19,23 @@ impl Sqlite {
     pub async fn new(cfg: Config) -> anyhow::Result<Self> {
         const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
+        // `Location::File` stores a `sqlite://` URL for Diesel; use `file_path()`
+        // to strip the scheme before creating parent directories on disk.
+        let file_path = cfg.file_path();
+        if let Some(parent) = file_path.as_deref().and_then(|path| path.parent()) {
+            std::fs::create_dir_all(parent)?;
+        }
         let url = match &cfg.location {
-            Location::File { url } => {
-                let path = std::path::Path::new(url);
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                url.as_str()
-            }
-            Location::Memory { url } => url.as_str(),
+            Location::File { url } | Location::Memory { url } => url.clone(),
         };
+        let location = file_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| url.clone());
 
-        let url = url.to_string();
         let conn = tokio::task::spawn_blocking(move || {
-            let mut conn = diesel::SqliteConnection::establish(&url)?;
+            let mut conn = diesel::SqliteConnection::establish(&url)
+                .with_context(|| format!("open database at {location}"))?;
             if let Err(err) = conn.run_pending_migrations(MIGRATIONS) {
                 // Without finalizing, dropping the connection panics with "database is
                 // locked" and hides the migration error.
