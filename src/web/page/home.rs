@@ -35,13 +35,6 @@ fn HomeContent() -> impl IntoView {
 
     view! {
         <div class="home">
-            <h1>"Afterplay"</h1>
-            <p>
-                "LAN peer discovery. " "REST API: "<a href="/swagger-ui">"/swagger-ui"</a>
-                ", health: "<a href="/api/v1/health">"/api/v1/health"</a> ", settings: "
-                <a href="/settings">"/settings"</a> ", subscriptions: "
-                <a href="/subscriptions">"/subscriptions"</a> "."
-            </p>
             <Suspense fallback=|| {
                 view! { <p>"Loading peers…"</p> }
             }>
