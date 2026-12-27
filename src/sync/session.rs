@@ -7,6 +7,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -27,13 +28,30 @@ pub struct SessionContext {
     pub peer_hint: Option<uuid::Uuid>,
 }
 
+/// How often an established session asks the peer for its changes.
+///
+/// The MVP keeps no per-peer watermark, so each request is a full resync from
+/// version 0; cr-sqlite applies duplicates idempotently.
+pub const RESYNC_INTERVAL: Duration = Duration::from_secs(5);
+
 /// Runs the protocol on top of the given channels until either the peer
 /// disconnects or the application shuts down.
 pub async fn run_engine(
     ctx: SessionContext,
     out_tx: mpsc::UnboundedSender<SyncMessage>,
+    in_rx: mpsc::UnboundedReceiver<SyncMessage>,
+    cancel: CancellationToken,
+) {
+    run_engine_with_interval(ctx, out_tx, in_rx, cancel, RESYNC_INTERVAL).await;
+}
+
+/// Same as [`run_engine`], with an explicit resync interval (used by tests).
+pub async fn run_engine_with_interval(
+    ctx: SessionContext,
+    out_tx: mpsc::UnboundedSender<SyncMessage>,
     mut in_rx: mpsc::UnboundedReceiver<SyncMessage>,
     cancel: CancellationToken,
+    resync_interval: Duration,
 ) {
     let identity = ctx.sync.read().await.identity().clone();
     let session = SyncSession::new(ctx.kind, ctx.addr, out_tx.clone());
@@ -48,6 +66,14 @@ pub async fn run_engine(
         site_id: identity.site_id,
     });
 
+    // The Hello handler already sends the initial ChangesRequest, so the first
+    // timer tick waits for a full interval.
+    let mut resync = tokio::time::interval_at(
+        tokio::time::Instant::now() + resync_interval,
+        resync_interval,
+    );
+    resync.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
     let mut state = EngineState {
         remote_site_id: None,
         id,
@@ -56,6 +82,9 @@ pub async fn run_engine(
     loop {
         tokio::select! {
             _ = cancel.cancelled() => break,
+            _ = resync.tick() => {
+                let _ = out_tx.send(SyncMessage::ChangesRequest { since: 0 });
+            }
             incoming = in_rx.recv() => {
                 let Some(message) = incoming else { break };
                 if let Err(err) = state.handle(&ctx, &out_tx, message).await {
@@ -103,7 +132,7 @@ impl EngineState {
             }
             SyncMessage::Changes { changes } => {
                 let applied = ctx.db.apply_changes(&changes).await?;
-                tracing::info!(session = %self.id, applied, "applied remote changes");
+                tracing::debug!(session = %self.id, applied, "applied remote changes");
             }
             SyncMessage::Ping => {
                 let _ = out_tx.send(SyncMessage::Pong);
