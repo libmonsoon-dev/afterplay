@@ -4,9 +4,11 @@ use leptos_router::components::Redirect;
 
 use crate::dto::{AppError, StagedVideo, VideoDetails};
 
-/// Formats a Unix timestamp using the browser's locale and time zone.
+/// Formats a Unix timestamp using the browser's locale and time zone, falling
+/// back to the server-rendered label if `Intl` is unavailable. Always returns a
+/// `String` so SSR and hydration produce the same text node shape.
 #[cfg(feature = "hydrate")]
-fn format_published_at(seconds: i64) -> Option<String> {
+fn format_published_at(seconds: i64, fallback: &str) -> String {
     use js_sys::{Array, Date, Intl};
 
     let options = Intl::DateTimeFormatOptions::new();
@@ -18,13 +20,14 @@ fn format_published_at(seconds: i64) -> Option<String> {
     formatter
         .format()
         .call1(formatter.as_ref(), date.as_ref())
-        .ok()?
-        .as_string()
+        .ok()
+        .and_then(|value| value.as_string())
+        .unwrap_or_else(|| fallback.to_string())
 }
 
 #[cfg(not(feature = "hydrate"))]
-fn format_published_at(_seconds: i64) -> Option<String> {
-    None
+fn format_published_at(_seconds: i64, fallback: &str) -> String {
+    fallback.to_string()
 }
 
 #[component]
@@ -55,6 +58,11 @@ pub fn SubscriptionsPage() -> impl IntoView {
 
 #[component]
 fn SubscriptionsContent() -> impl IntoView {
+    // Effects only run on the client after hydration, so the first render uses
+    // exactly the server labels and then switches to browser-locale Intl output.
+    let intl_ready = RwSignal::new(false);
+    Effect::new(move |_| intl_ready.set(true));
+
     let staged = RwSignal::new(Vec::<StagedVideo>::new());
     let input_ref = NodeRef::<Input>::new();
     let add_error = RwSignal::new(String::new());
@@ -183,8 +191,10 @@ fn SubscriptionsContent() -> impl IntoView {
                                         title,
                                         thumbnail_url,
                                         published_at,
+                                        published_label,
                                         ..
                                     } = row.details;
+                                    let published_label = published_label.unwrap_or_default();
                                     let channel_image = channel_thumbnail_url
                                         .map(|url| {
                                             let alt = channel_title.clone();
@@ -236,7 +246,22 @@ fn SubscriptionsContent() -> impl IntoView {
                                             <td>{channel_title}</td>
                                             <td>{title}</td>
                                             <td>{thumbnail}</td>
-                                            <td>{published_at.and_then(format_published_at)}</td>
+                                            <td>
+                                                {move || {
+                                                    if intl_ready.get() {
+                                                        published_at
+                                                            .map(|seconds| {
+                                                                format_published_at(
+                                                                    seconds,
+                                                                    &published_label,
+                                                                )
+                                                            })
+                                                            .unwrap_or_default()
+                                                    } else {
+                                                        published_label.clone()
+                                                    }
+                                                }}
+                                            </td>
                                         </tr>
                                     }
                                 })

@@ -15,6 +15,7 @@ use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_swagger_ui::SwaggerUi;
 
+use crate::backup;
 use crate::contract::server::ServerTrait;
 use crate::database::sqlite::Sqlite;
 use crate::dto::DiscoveredPeer;
@@ -31,6 +32,7 @@ pub struct Server {
     leptos_options: LeptosOptions,
     db: Arc<Sqlite>,
     sync: Arc<RwLock<SyncController>>,
+    backup: Option<backup::Config>,
 }
 
 impl Server {
@@ -39,6 +41,7 @@ impl Server {
         leptos_options: LeptosOptions,
         db: Arc<Sqlite>,
         sync: Arc<RwLock<SyncController>>,
+        backup: Option<backup::Config>,
     ) -> anyhow::Result<Self> {
         let listener =
             TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, cfg.port))).await?;
@@ -47,6 +50,7 @@ impl Server {
             leptos_options,
             db,
             sync,
+            backup,
         })
     }
 
@@ -92,6 +96,7 @@ impl ServerTrait for Server {
             leptos_options,
             db,
             sync,
+            backup,
         } = self;
 
         let routes = {
@@ -103,6 +108,7 @@ impl ServerTrait for Server {
             db,
             peers,
             sync,
+            backup,
             cancel: cancel.clone(),
         };
 

@@ -10,9 +10,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
+use crate::dto::BackupInfo;
 use chrono::{DateTime, Local, LocalResult, NaiveDate, NaiveTime, TimeZone};
+use diesel::{QueryableByName, SqliteConnection, sql_query, sql_types};
+use diesel_async::{AsyncConnection, RunQueryDsl, sync_connection_wrapper::SyncConnectionWrapper};
+use futures_util::future::join_all;
 use libsqlite3_sys as ffi;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
@@ -257,6 +261,77 @@ fn list_backups(dir: &Path) -> io::Result<Vec<(NaiveDate, PathBuf)>> {
     Ok(backups)
 }
 
+#[derive(QueryableByName)]
+struct VideoCountRow {
+    #[diesel(sql_type = sql_types::BigInt)]
+    count: i64,
+}
+
+/// Counts live `youtube_videos` rows inside a backup file using the async
+/// Diesel driver. Any failure is reported as `0` so one unreadable backup does
+/// not hide the rest of the status table.
+async fn count_videos(path: &Path) -> u64 {
+    let result: anyhow::Result<u64> = async {
+        // Diesel's SQLite raw connection opens with SQLITE_OPEN_URI; `mode=ro`
+        // keeps backup files untouched (no journal/WAL or mtime changes).
+        let mut url = url::Url::from_file_path(path)
+            .map_err(|_| anyhow::anyhow!("backup path is not absolute"))?;
+        url.set_query(Some("mode=ro"));
+
+        let mut conn = SyncConnectionWrapper::<SqliteConnection>::establish(url.as_str()).await?;
+        let row: VideoCountRow = RunQueryDsl::get_result(
+            sql_query("SELECT COUNT(*) AS count FROM youtube_videos"),
+            &mut conn,
+        )
+        .await?;
+
+        // cr-sqlite is auto-loaded on every connection and keeps prepared
+        // statements alive, so Diesel's sqlite3_close panics unless finalized.
+        // If finalize fails, leak the connection instead of panicking on drop.
+        if RunQueryDsl::execute(sql_query("SELECT crsql_finalize()"), &mut conn)
+            .await
+            .is_err()
+        {
+            std::mem::forget(conn);
+            anyhow::bail!("failed to finalize cr-sqlite on backup");
+        }
+        Ok(row.count.max(0) as u64)
+    }
+    .await;
+
+    match result {
+        Ok(count) => count,
+        Err(err) => {
+            tracing::warn!(?err, path = %path.display(), "failed to count youtube_videos in backup");
+            0
+        }
+    }
+}
+
+/// Lists existing backups newest first, with completion time, size, and the
+/// number of `youtube_videos` rows for the status page. Time comes from file
+/// metadata because backup filenames carry only the date.
+pub async fn list(cfg: &Config) -> io::Result<Vec<BackupInfo>> {
+    let futures = list_backups(&cfg.backup_dir)?
+        .into_iter()
+        .map(|(_, path)| async move {
+            let meta = fs::metadata(&path)?;
+            let modified_at = meta
+                .modified()?
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            let video_count = count_videos(&path).await;
+            Ok::<_, io::Error>(BackupInfo {
+                modified_at,
+                time_label: crate::dto::format_local_timestamp(modified_at),
+                size_bytes: meta.len(),
+                video_count,
+            })
+        });
+    join_all(futures).await.into_iter().collect()
+}
+
 fn has_backup_for(dir: &Path, date: NaiveDate) -> io::Result<bool> {
     Ok(list_backups(dir)?.iter().any(|(d, _)| *d == date))
 }
@@ -343,6 +418,41 @@ mod tests {
             .collect();
         assert_eq!(kept, expected);
         assert!(!dir.join(".afterplay-2026-12-19.sqlite.tmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lists_backups_newest_first_with_size_and_modified_time() {
+        let dir = temp_dir();
+        let cfg = Config {
+            db_path: dir.join("afterplay.sqlite"),
+            backup_dir: dir.clone(),
+        };
+        assert!(list(&cfg).await.unwrap().is_empty());
+
+        let start = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+        for day in 0..3 {
+            let path = backup_path(&dir, start + chrono::Duration::days(day));
+            fs::write(&path, vec![b'x'; (day as usize + 1) * 10]).unwrap();
+            let modified = UNIX_EPOCH + Duration::from_secs(1_700_000_000 + day as u64 * 3600);
+            fs::File::open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+        }
+        fs::write(dir.join(".afterplay-2026-12-23.sqlite.tmp"), b"tmp").unwrap();
+
+        let rows = list(&cfg).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| row.video_count == 0));
+        assert_eq!(
+            rows.iter().map(|row| row.size_bytes).collect::<Vec<_>>(),
+            vec![30, 20, 10]
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.modified_at).collect::<Vec<_>>(),
+            vec![1_700_000_000 + 7200, 1_700_000_000 + 3600, 1_700_000_000]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

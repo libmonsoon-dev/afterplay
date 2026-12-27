@@ -36,6 +36,30 @@ pub struct PeerSyncRow {
     pub status: PeerSyncStatus,
 }
 
+/// Formats a Unix timestamp in the server's local time for SSR output. The
+/// client refines it with `Intl.DateTimeFormat` after hydration.
+#[cfg(feature = "ssr")]
+pub fn format_local_timestamp(seconds: i64) -> String {
+    chrono::DateTime::from_timestamp(seconds, 0)
+        .map(|dt| {
+            dt.with_timezone(&chrono::Local)
+                .format("%d.%m.%Y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// One row of the backup status table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupInfo {
+    /// Backup completion time as Unix seconds, from the file's modified time.
+    pub modified_at: i64,
+    /// Server-local time label rendered during SSR and initial hydration.
+    pub time_label: String,
+    pub size_bytes: u64,
+    pub video_count: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppError {
     pub message: String,
@@ -72,6 +96,8 @@ pub struct VideoDetails {
     pub title: String,
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
+    /// Server-local time label rendered during SSR and initial hydration.
+    pub published_label: Option<String>,
 }
 
 /// One row of the subscriptions staging table.

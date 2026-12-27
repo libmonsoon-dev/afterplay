@@ -32,6 +32,7 @@ async fn main() -> anyhow::Result<()> {
         leptos_options,
         Arc::clone(&sqlite),
         Arc::clone(&sync),
+        backup_cfg.clone(),
     )
     .await?;
 

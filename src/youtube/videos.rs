@@ -224,6 +224,7 @@ fn map_video_list(video_id: &str, response: VideoListResponse) -> Result<VideoDe
         title: snippet.title,
         thumbnail_url,
         published_at: Some(published_at),
+        published_label: Some(crate::dto::format_local_timestamp(published_at)),
     })
 }
 

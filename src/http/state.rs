@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::{RwLock, watch};
 use tokio_util::sync::CancellationToken;
 
+use crate::backup;
 use crate::database::sqlite::Sqlite;
 use crate::dto::DiscoveredPeer;
 use crate::sync::SyncController;
@@ -14,5 +15,6 @@ pub struct AppState {
     pub db: Arc<Sqlite>,
     pub peers: watch::Receiver<Vec<DiscoveredPeer>>,
     pub sync: Arc<RwLock<SyncController>>,
+    pub backup: Option<backup::Config>,
     pub cancel: CancellationToken,
 }

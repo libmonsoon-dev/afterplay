@@ -84,9 +84,15 @@ impl TestApp {
             .context("leptos configuration")?
             .leptos_options;
 
-        let server = Server::new(Config::new(0), leptos_options, Arc::clone(&sqlite), sync)
-            .await
-            .context("bind test server")?;
+        let server = Server::new(
+            Config::new(0),
+            leptos_options,
+            Arc::clone(&sqlite),
+            sync,
+            None,
+        )
+        .await
+        .context("bind test server")?;
         let addr = server.local_addr().context("local addr")?;
         let cancel = CancellationToken::new();
         let (peers_tx, peers_rx) = watch::channel(Vec::new());
