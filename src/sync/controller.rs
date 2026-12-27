@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::protocol::SyncMessage;
+use crate::dto::PeerSyncStatus;
 
 /// Whether a session was accepted by this instance or dialed out to a peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +40,8 @@ pub struct SyncSession {
     pub site_id: Option<Vec<u8>>,
     /// Sends messages to the peer through the session's writer task.
     pub sender: mpsc::UnboundedSender<SyncMessage>,
+    /// True while this session is sending/applying non-empty changes.
+    pub syncing_nonempty: bool,
 }
 
 impl SyncSession {
@@ -54,6 +57,7 @@ impl SyncSession {
             peer_id: None,
             site_id: None,
             sender,
+            syncing_nonempty: false,
         }
     }
 
@@ -89,22 +93,85 @@ impl SyncController {
 
     /// Removes a session, returning it when it was still present.
     pub fn unregister(&mut self, id: Uuid) -> Option<SyncSession> {
-        self.sessions.remove(&id)
+        let before = self
+            .sessions
+            .get(&id)
+            .and_then(|session| session.peer_id)
+            .map(|peer_id| (peer_id, self.peer_status(peer_id)));
+        let removed = self.sessions.remove(&id)?;
+        if let Some((peer_id, before)) = before {
+            self.log_status_transition(peer_id, before, "session closed");
+        }
+        Some(removed)
     }
 
     /// Records the identity advertised by the peer during the handshake.
     pub fn identify(&mut self, id: Uuid, peer_id: Uuid, site_id: Vec<u8>) {
-        if let Some(session) = self.sessions.get_mut(&id) {
-            session.peer_id = Some(peer_id);
-            session.site_id = Some(site_id);
+        let before_new = self.peer_status(peer_id);
+        let before_previous = self
+            .sessions
+            .get(&id)
+            .and_then(|session| session.peer_id)
+            .map(|previous| (previous, self.peer_status(previous)));
+        let Some(session) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        let previous_peer_id = session.peer_id;
+        session.peer_id = Some(peer_id);
+        session.site_id = Some(site_id);
+        if previous_peer_id != Some(peer_id) {
+            if let Some((previous_peer_id, before)) = before_previous {
+                self.log_status_transition(previous_peer_id, before, "peer reassociated");
+            }
+            self.log_status_transition(peer_id, before_new, "peer identified");
         }
     }
 
     /// Associates a session with the peer it was dialed for, before the
     /// handshake completes.
     pub fn set_peer_hint(&mut self, id: Uuid, peer_id: Uuid) {
+        let before = self.peer_status(peer_id);
+        let Some(session) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        let previous_peer_id = session.peer_id;
+        session.peer_id = Some(peer_id);
+        if previous_peer_id != Some(peer_id) {
+            self.log_status_transition(peer_id, before, "peer associated");
+        }
+    }
+
+    /// Marks a session as actively exchanging non-empty changes.
+    pub fn set_syncing(&mut self, id: Uuid, syncing: bool) {
+        let Some(peer_id) = self.sessions.get(&id).and_then(|session| session.peer_id) else {
+            if let Some(session) = self.sessions.get_mut(&id) {
+                session.syncing_nonempty = syncing;
+            }
+            return;
+        };
+        let before = self.peer_status(peer_id);
         if let Some(session) = self.sessions.get_mut(&id) {
-            session.peer_id = Some(peer_id);
+            session.syncing_nonempty = syncing;
+        }
+        self.log_status_transition(peer_id, before, "sync activity changed");
+    }
+
+    /// Returns the current aggregated status for a known peer.
+    pub fn peer_status(&self, peer_id: Uuid) -> PeerSyncStatus {
+        let mut connected = false;
+        for session in self.sessions.values() {
+            if session.peer_id != Some(peer_id) {
+                continue;
+            }
+            connected = true;
+            if session.syncing_nonempty {
+                return PeerSyncStatus::Syncing;
+            }
+        }
+        if connected {
+            PeerSyncStatus::Online
+        } else {
+            PeerSyncStatus::Unavailable
         }
     }
 
@@ -147,7 +214,35 @@ impl SyncController {
 
     /// Clears the registry, closing in-flight sessions.
     pub fn close_all(&mut self) {
+        let mut peer_ids: Vec<Uuid> = self
+            .sessions
+            .values()
+            .filter_map(|session| session.peer_id)
+            .collect();
+        peer_ids.sort();
+        peer_ids.dedup();
         self.sessions.clear();
+        for peer_id in peer_ids {
+            tracing::info!(
+                peer_id = %peer_id,
+                status = PeerSyncStatus::Unavailable.label(),
+                reason = "sync stopped",
+                "peer status changed"
+            );
+        }
+    }
+
+    fn log_status_transition(&self, peer_id: Uuid, before: PeerSyncStatus, reason: &'static str) {
+        let after = self.peer_status(peer_id);
+        if before != after {
+            tracing::info!(
+                peer_id = %peer_id,
+                from = before.label(),
+                status = after.label(),
+                reason,
+                "peer status changed"
+            );
+        }
     }
 }
 
@@ -189,6 +284,24 @@ mod tests {
         assert!(!controller.has_outbound_to(peer_id));
         controller.identify(id, peer_id, vec![1, 2, 3]);
         assert!(controller.has_outbound_to(peer_id));
+    }
+
+    #[test]
+    fn peer_status_reflects_connection_and_syncing() {
+        let mut controller = controller();
+        let peer_id = Uuid::new_v4();
+        let (session, _rx) = session(SessionKind::Inbound);
+        let id = controller.register(session);
+
+        assert_eq!(controller.peer_status(peer_id), PeerSyncStatus::Unavailable);
+        controller.identify(id, peer_id, vec![1, 2, 3]);
+        assert_eq!(controller.peer_status(peer_id), PeerSyncStatus::Online);
+        controller.set_syncing(id, true);
+        assert_eq!(controller.peer_status(peer_id), PeerSyncStatus::Syncing);
+        controller.set_syncing(id, false);
+        assert_eq!(controller.peer_status(peer_id), PeerSyncStatus::Online);
+        controller.unregister(id);
+        assert_eq!(controller.peer_status(peer_id), PeerSyncStatus::Unavailable);
     }
 
     #[test]

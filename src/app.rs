@@ -69,7 +69,11 @@ where
                 cancel.clone(),
                 peers_tx,
             )),
-            tokio::spawn(Self::run_peer_registry(peers_rx, snapshots_tx)),
+            tokio::spawn(Self::run_peer_registry(
+                peers_rx,
+                snapshots_tx,
+                Arc::clone(&sync),
+            )),
             tokio::spawn(manager::run(
                 Arc::clone(&db),
                 snapshots_rx.clone(),
@@ -126,12 +130,21 @@ where
     async fn run_peer_registry(
         mut peers_rx: mpsc::Receiver<DiscoveredPeer>,
         snapshots_tx: watch::Sender<Vec<DiscoveredPeer>>,
+        sync: Arc<RwLock<SyncController>>,
     ) {
         let mut peers: HashMap<Uuid, DiscoveredPeer> = HashMap::new();
         while let Some(peer) = peers_rx.recv().await {
-            tracing::info!(id = %peer.id, %peer.addr, "discovered peer");
+            let is_new = !peers.contains_key(&peer.id);
             peers.insert(peer.id, peer);
             snapshots_tx.send_replace(peers.values().copied().collect());
+            if is_new {
+                let status = sync.read().await.peer_status(peer.id);
+                tracing::info!(
+                    peer_id = %peer.id,
+                    status = status.label(),
+                    "peer status changed"
+                );
+            }
         }
     }
 
@@ -270,9 +283,16 @@ mod tests {
     async fn registry_deduplicates_by_id_and_updates_addr() {
         let (peers_tx, peers_rx) = mpsc::channel(1);
         let (snapshots_tx, snapshots_rx) = watch::channel(Vec::new());
+        let sync = Arc::new(RwLock::new(SyncController::new(
+            crate::sync::SyncIdentity {
+                peer_id: Uuid::new_v4(),
+                site_id: vec![0; 16],
+            },
+        )));
         let registry = tokio::spawn(App::<MockDiscovery, MockServer>::run_peer_registry(
             peers_rx,
             snapshots_tx,
+            sync,
         ));
 
         let id = Uuid::new_v4();

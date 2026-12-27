@@ -11,6 +11,31 @@ pub struct DiscoveredPeer {
     pub addr: SocketAddr,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ssr", derive(utoipa::ToSchema))]
+pub enum PeerSyncStatus {
+    Online,
+    Unavailable,
+    Syncing,
+}
+
+impl PeerSyncStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Online => "Online",
+            Self::Unavailable => "Unavailable",
+            Self::Syncing => "Syncing in progress",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ssr", derive(utoipa::ToSchema))]
+pub struct PeerSyncRow {
+    pub peer: DiscoveredPeer,
+    pub status: PeerSyncStatus,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppError {
     pub message: String,

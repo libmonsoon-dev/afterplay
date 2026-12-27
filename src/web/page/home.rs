@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use leptos_router::components::Redirect;
 
-use crate::dto::{AppError, DiscoveredPeer};
+use crate::dto::AppError;
 
 #[component]
 pub fn HomePage() -> impl IntoView {
@@ -31,68 +31,11 @@ pub fn HomePage() -> impl IntoView {
 
 #[component]
 fn HomeContent() -> impl IntoView {
-    let peers = Resource::new(|| (), |_| get_peers());
-
     view! {
         <div class="home">
-            <Suspense fallback=|| {
-                view! { <p>"Loading peers…"</p> }
-            }>
-                {move || {
-                    peers
-                        .get()
-                        .map(|result| match result {
-                            Ok(list) => view! { <PeerTable peers=list /> }.into_any(),
-                            Err(err) => {
-                                view! {
-                                    <p class="error">{format!("Failed to load peers: {err}")}</p>
-                                }
-                                    .into_any()
-                            }
-                        })
-                }}
-            </Suspense>
+            <h1>"Home"</h1>
+            <p>"Welcome to Afterplay."</p>
         </div>
-    }
-}
-
-#[component]
-fn PeerTable(peers: Vec<DiscoveredPeer>) -> impl IntoView {
-    let rows = peers
-        .iter()
-        .map(|peer| {
-            view! {
-                <tr>
-                    <td>{peer.id.to_string()}</td>
-                    <td>{peer.addr.to_string()}</td>
-                </tr>
-            }
-        })
-        .collect_view();
-
-    view! {
-        <table class="peers">
-            <thead>
-                <tr>
-                    <th>"Peer"</th>
-                    <th>"Address"</th>
-                </tr>
-            </thead>
-            <tbody>
-                {if peers.is_empty() {
-                    view! {
-                        <tr>
-                            <td colspan="2" class="empty">
-                                "No peers discovered yet"
-                            </td>
-                        </tr>
-                    }
-                        .into_any()
-                } else {
-                    rows.into_any()
-                }}
-            </tbody>
-        </table>
     }
 }
 
@@ -107,11 +50,4 @@ async fn is_authenticated() -> Result<bool, AppError> {
     let settings = SettingsRepoImpl::new(std::sync::Arc::clone(&state.db));
     let refresh_token = settings.get_string(SettingsKey::RefreshToken).await?;
     Ok(refresh_token.is_some_and(|token| !token.trim().is_empty()))
-}
-
-#[server]
-async fn get_peers() -> Result<Vec<DiscoveredPeer>, AppError> {
-    let state = crate::web::utils::expect_app_state();
-    let peers = state.peers.borrow().clone();
-    Ok(peers)
 }

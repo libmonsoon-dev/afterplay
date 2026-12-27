@@ -127,12 +127,20 @@ impl EngineState {
                 let changes = ctx.db.changes_since(since, &exclude).await?;
                 if !changes.is_empty() {
                     tracing::debug!(session = %self.id, count = changes.len(), "sending changes");
-                    let _ = out_tx.send(SyncMessage::Changes { changes });
+                    ctx.sync.write().await.set_syncing(self.id, true);
+                    let send_result = out_tx.send(SyncMessage::Changes { changes });
+                    ctx.sync.write().await.set_syncing(self.id, false);
+                    let _ = send_result;
                 }
             }
             SyncMessage::Changes { changes } => {
-                let applied = ctx.db.apply_changes(&changes).await?;
-                tracing::debug!(session = %self.id, applied, "applied remote changes");
+                if !changes.is_empty() {
+                    ctx.sync.write().await.set_syncing(self.id, true);
+                    let result = ctx.db.apply_changes(&changes).await;
+                    ctx.sync.write().await.set_syncing(self.id, false);
+                    let applied = result?;
+                    tracing::debug!(session = %self.id, applied, "applied remote changes");
+                }
             }
             SyncMessage::Ping => {
                 let _ = out_tx.send(SyncMessage::Pong);
