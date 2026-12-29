@@ -3,8 +3,11 @@ use async_trait::async_trait;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 
-use crate::database::repository::traits::{YoutubeChannel, YoutubeRepo, YoutubeVideo};
+use crate::database::repository::traits::{
+    WatchQueueQuery, YoutubeChannel, YoutubeRepo, YoutubeVideo,
+};
 use crate::database::sqlite::Sqlite;
+use crate::dto::{WatchQueueRow, WatchSeenFilter};
 
 #[derive(Clone)]
 pub struct YoutubeRepoImpl {
@@ -135,6 +138,149 @@ impl YoutubeRepo for YoutubeRepoImpl {
             .await?;
         Ok(())
     }
+
+    async fn get_liked_at(&self, video_id: &str) -> Result<Option<i64>> {
+        let mut conn = self.db.conn.lock().await;
+        let result = diesel::sql_query("SELECT liked_at FROM youtube_likes WHERE video_id = ?")
+            .bind::<diesel::sql_types::Text, _>(video_id)
+            .get_result::<LikedAtRow>(&mut *conn)
+            .await;
+        match result {
+            Ok(row) => Ok(Some(row.liked_at)),
+            Err(diesel::result::Error::NotFound) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    async fn insert_like(&self, video_id: &str, liked_at: i64) -> Result<()> {
+        let mut conn = self.db.conn.lock().await;
+        diesel::sql_query("INSERT OR IGNORE INTO youtube_likes (video_id, liked_at) VALUES (?, ?)")
+            .bind::<diesel::sql_types::Text, _>(video_id)
+            .bind::<diesel::sql_types::BigInt, _>(liked_at)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    async fn get_watch_video(&self, video_id: &str) -> Result<Option<YoutubeVideo>> {
+        let mut conn = self.db.conn.lock().await;
+        let result = diesel::sql_query(
+            "SELECT video_id, channel_id, title, thumbnail_url, published_at, seen_at FROM youtube_videos WHERE video_id = ?",
+        )
+        .bind::<diesel::sql_types::Text, _>(video_id)
+        .get_result::<YoutubeVideoRow>(&mut *conn)
+        .await;
+        match result {
+            Ok(row) => Ok(Some(YoutubeVideo {
+                video_id: row.video_id,
+                channel_id: row.channel_id,
+                title: row.title,
+                thumbnail_url: row.thumbnail_url,
+                published_at: row.published_at,
+                seen_at: row.seen_at,
+            })),
+            Err(diesel::result::Error::NotFound) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    async fn list_watch_queue(&self, query: &WatchQueueQuery) -> Result<Vec<WatchQueueRow>> {
+        // Every dynamic token below comes from a fixed enum or is bound as a
+        // parameter, so the SQL text cannot be influenced by user input.
+        let seen_clause = match query.filters.seen {
+            WatchSeenFilter::Unseen => " AND v.seen_at IS NULL",
+            WatchSeenFilter::Seen => " AND v.seen_at IS NOT NULL",
+            WatchSeenFilter::All => "",
+        };
+        let sql = format!(
+            "SELECT v.video_id, v.channel_id, \
+                    COALESCE(NULLIF(TRIM(c.title), ''), v.channel_id) AS channel_title, \
+                    v.title, v.thumbnail_url, v.published_at, v.seen_at \
+             FROM youtube_videos v \
+             LEFT JOIN youtube_channels c ON c.channel_id = v.channel_id \
+             WHERE (? = '' OR v.channel_id = ?) \
+               AND (? = '' OR v.video_id != ?){seen_clause} \
+             ORDER BY {} {}, v.video_id ASC \
+             LIMIT ?",
+            query.filters.sort_by.column(),
+            query.filters.sort_order.sql(),
+        );
+        let channel = query
+            .filters
+            .channel
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        let exclude = query.exclude_video_id.clone().unwrap_or_default();
+        let mut conn = self.db.conn.lock().await;
+        let results: Vec<WatchQueueRowDb> = diesel::sql_query(sql)
+            .bind::<diesel::sql_types::Text, _>(&channel)
+            .bind::<diesel::sql_types::Text, _>(&channel)
+            .bind::<diesel::sql_types::Text, _>(&exclude)
+            .bind::<diesel::sql_types::Text, _>(&exclude)
+            .bind::<diesel::sql_types::BigInt, _>(query.limit)
+            .load(&mut *conn)
+            .await?;
+        Ok(results
+            .into_iter()
+            .map(|row| WatchQueueRow {
+                video_id: row.video_id,
+                channel_id: row.channel_id,
+                channel_title: row.channel_title,
+                title: row.title,
+                thumbnail_url: row.thumbnail_url,
+                published_label: row.published_at.map(crate::dto::format_local_timestamp),
+                published_at: row.published_at,
+                seen_at: row.seen_at,
+            })
+            .collect())
+    }
+
+    async fn list_channels_for_filter(&self) -> Result<Vec<YoutubeChannel>> {
+        let mut conn = self.db.conn.lock().await;
+        let results: Vec<YoutubeChannelRow> = diesel::sql_query(
+            "SELECT c.channel_id, c.title, c.thumbnail_url, c.uploads_playlist_id \
+             FROM youtube_channels c \
+             WHERE c.channel_id IN (SELECT DISTINCT channel_id FROM youtube_videos) \
+             ORDER BY COALESCE(NULLIF(TRIM(c.title), ''), c.channel_id), c.channel_id",
+        )
+        .load(&mut *conn)
+        .await?;
+        Ok(results
+            .into_iter()
+            .map(|row| YoutubeChannel {
+                channel_id: row.channel_id,
+                title: row.title,
+                thumbnail_url: row.thumbnail_url,
+                uploads_playlist_id: row.uploads_playlist_id,
+            })
+            .collect())
+    }
+}
+
+#[derive(QueryableByName)]
+struct LikedAtRow {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    liked_at: i64,
+}
+
+#[derive(QueryableByName)]
+struct WatchQueueRowDb {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    video_id: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    channel_id: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    channel_title: String,
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    title: String,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+    thumbnail_url: Option<String>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
+    published_at: Option<i64>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
+    seen_at: Option<i64>,
 }
 
 #[derive(QueryableByName)]

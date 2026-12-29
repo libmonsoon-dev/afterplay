@@ -85,7 +85,7 @@ body
 h1
   margin-top: 0
 
-table.peers, table.backups, .settings table, table.subscriptions
+table.peers, table.backups, .settings table, table.subscriptions, table.watch-queue
   border-collapse: collapse
   width: 100%
 
@@ -186,6 +186,66 @@ table.peers, table.backups, .settings table, table.subscriptions
       width: 320px
       min-width: 320px
       height: 180px
+
+.watch-page
+  .watch-player
+    position: relative
+    width: 100%
+    max-width: 56rem
+    aspect-ratio: 16 / 9
+    background: #111
+
+    .watch-player-frame,
+    iframe
+      position: absolute
+      inset: 0
+      width: 100%
+      height: 100%
+      border: 0
+
+  .watch-video-id
+    color: #666
+    font-size: 0.875rem
+
+  .watch-status
+    min-height: 1.25rem
+    margin: 0.5rem 0
+    color: #b00020
+
+  .watch-controls
+    display: flex
+    flex-wrap: wrap
+    gap: 0.5rem
+    margin-bottom: 1rem
+
+    button
+      font: inherit
+      padding: 0.4rem 1rem
+      cursor: pointer
+
+      &:disabled
+        cursor: default
+        opacity: 0.5
+
+  .watch-filters
+    display: flex
+    flex-wrap: wrap
+    gap: 0.75rem
+    margin-bottom: 1rem
+
+    label
+      display: flex
+      flex-direction: column
+      gap: 0.25rem
+      font-size: 0.875rem
+
+    select
+      font: inherit
+      padding: 0.25rem 0.4rem
+
+  table.watch-queue
+    .watch-queue-link
+      color: #1565c0
 
 p.error
   color: #b00020

@@ -106,3 +106,238 @@ pub struct StagedVideo {
     pub details: VideoDetails,
     pub checked: bool,
 }
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchSeenFilter {
+    /// Only videos with `seen_at IS NULL` (default).
+    #[default]
+    Unseen,
+    Seen,
+    All,
+}
+
+impl WatchSeenFilter {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unseen => "unseen",
+            Self::Seen => "seen",
+            Self::All => "all",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "seen" => Self::Seen,
+            "all" => Self::All,
+            _ => Self::Unseen,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchSortBy {
+    #[default]
+    PublishedAt,
+}
+
+impl WatchSortBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PublishedAt => "published_at",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "published_at" => Self::PublishedAt,
+            _ => Self::PublishedAt,
+        }
+    }
+
+    pub fn column(self) -> &'static str {
+        match self {
+            Self::PublishedAt => "COALESCE(v.published_at, v.fetched_at)",
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchSortOrder {
+    #[default]
+    Desc,
+    Asc,
+}
+
+impl WatchSortOrder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Desc => "desc",
+            Self::Asc => "asc",
+        }
+    }
+
+    pub fn sql(self) -> &'static str {
+        match self {
+            Self::Desc => "DESC",
+            Self::Asc => "ASC",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "asc" => Self::Asc,
+            _ => Self::Desc,
+        }
+    }
+}
+
+/// Filters for the `/watch` queue, stored in URL query params.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchFilters {
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub seen: WatchSeenFilter,
+    #[serde(default)]
+    pub sort_by: WatchSortBy,
+    #[serde(default)]
+    pub sort_order: WatchSortOrder,
+}
+
+fn encode_query_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+impl WatchFilters {
+    /// Non-default query suffix, e.g. `?seen=seen&channel=UC123&sort_order=asc`.
+    pub fn query_suffix(&self) -> String {
+        let mut params: Vec<(&str, String)> = Vec::new();
+        if let Some(channel) = self.channel.as_deref()
+            && !channel.trim().is_empty()
+        {
+            params.push(("channel", encode_query_value(channel)));
+        }
+        if self.seen != WatchSeenFilter::default() {
+            params.push(("seen", self.seen.as_str().to_string()));
+        }
+        if self.sort_by != WatchSortBy::default() {
+            params.push(("sort_by", self.sort_by.as_str().to_string()));
+        }
+        if self.sort_order != WatchSortOrder::default() {
+            params.push(("sort_order", self.sort_order.as_str().to_string()));
+        }
+        if params.is_empty() {
+            String::new()
+        } else {
+            let joined = params
+                .into_iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect::<Vec<_>>()
+                .join("&");
+            format!("?{joined}")
+        }
+    }
+
+    pub fn watch_path(&self, video_id: &str) -> String {
+        format!(
+            "/watch/{}{}",
+            encode_query_value(video_id),
+            self.query_suffix()
+        )
+    }
+}
+
+/// One channel option for the watch page's channel filter dropdown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchChannelOption {
+    pub channel_id: String,
+    pub title: String,
+}
+
+/// One row of the watch page's upcoming-videos table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchQueueRow {
+    pub video_id: String,
+    pub channel_id: String,
+    pub channel_title: String,
+    pub title: String,
+    pub thumbnail_url: Option<String>,
+    pub published_at: Option<i64>,
+    /// Server-local time label rendered during SSR and initial hydration.
+    pub published_label: Option<String>,
+    pub seen_at: Option<i64>,
+}
+
+/// Currently playing video metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchVideo {
+    pub video_id: String,
+    pub channel_id: String,
+    pub channel_title: String,
+    pub title: String,
+    pub thumbnail_url: Option<String>,
+    pub published_at: Option<i64>,
+    pub seen_at: Option<i64>,
+}
+
+/// Everything the `/watch` page needs for one render.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchPageData {
+    pub video: Option<WatchVideo>,
+    pub liked: bool,
+    pub queue: Vec<WatchQueueRow>,
+    pub channels: Vec<WatchChannelOption>,
+    pub filters: WatchFilters,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_filters_have_empty_query_suffix() {
+        assert_eq!(WatchFilters::default().query_suffix(), "");
+        assert_eq!(
+            WatchFilters::default().watch_path("dQw4w9WgXcQ"),
+            "/watch/dQw4w9WgXcQ"
+        );
+    }
+
+    #[test]
+    fn non_default_filters_serialize_to_query_params() {
+        let filters = WatchFilters {
+            channel: Some("UC123".to_string()),
+            seen: WatchSeenFilter::Seen,
+            sort_by: WatchSortBy::PublishedAt,
+            sort_order: WatchSortOrder::Asc,
+        };
+        assert_eq!(
+            filters.query_suffix(),
+            "?channel=UC123&seen=seen&sort_order=asc"
+        );
+        assert_eq!(
+            filters.watch_path("dQw4w9WgXcQ"),
+            "/watch/dQw4w9WgXcQ?channel=UC123&seen=seen&sort_order=asc"
+        );
+    }
+
+    #[test]
+    fn filter_parsers_fall_back_to_defaults() {
+        assert_eq!(WatchSeenFilter::parse("bogus"), WatchSeenFilter::Unseen);
+        assert_eq!(WatchSeenFilter::parse("all"), WatchSeenFilter::All);
+        assert_eq!(WatchSortBy::parse("bogus"), WatchSortBy::PublishedAt);
+        assert_eq!(WatchSortOrder::parse("asc"), WatchSortOrder::Asc);
+        assert_eq!(WatchSortOrder::parse("bogus"), WatchSortOrder::Desc);
+    }
+}

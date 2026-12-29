@@ -10,8 +10,16 @@ use crate::settings_keys::LocalSettingsKey;
 use crate::youtube::token;
 
 const VIDEOS_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/videos";
+const RATE_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/videos/rate";
 const CHANNELS_ENDPOINT: &str = "https://www.googleapis.com/youtube/v3/channels";
 const VIDEO_ID_LEN: usize = 11;
+
+fn is_valid_video_id(id: &str) -> bool {
+    id.len() == VIDEO_ID_LEN
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 /// Extracts an 11-character video ID from the usual YouTube video URL forms.
 pub fn extract_video_id(input: &str) -> Option<String> {
@@ -33,11 +41,7 @@ pub fn extract_video_id(input: &str) -> Option<String> {
         _ => return None,
     };
 
-    if id.len() == VIDEO_ID_LEN
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    if is_valid_video_id(&id) {
         Some(id)
     } else {
         None
@@ -170,6 +174,46 @@ async fn get_api_response(
         return Err(anyhow!("YouTube API returned {status}: {message}"));
     }
     Ok(body)
+}
+
+/// Sends a `like` rating for a video via YouTube Data API v3 `videos.rate`.
+pub async fn like_video(
+    client: &reqwest::Client,
+    access_token: &str,
+    video_id: &str,
+) -> Result<()> {
+    if !is_valid_video_id(video_id) {
+        return Err(anyhow!("invalid YouTube video id"));
+    }
+
+    let response = client
+        .post(RATE_ENDPOINT)
+        .query(&[("id", video_id), ("rating", "like")])
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .context("send videos.rate request")?;
+    let status = response.status();
+    let body = response.text().await.context("read videos.rate response")?;
+    if !status.is_success() {
+        tracing::error!(%status, %body, "YouTube API request failed");
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(anyhow!(
+                "YouTube API rejected the access token (401); sign in again"
+            ));
+        }
+        if status == reqwest::StatusCode::FORBIDDEN {
+            return Err(anyhow!(
+                "YouTube API rejected the like (403); sign in again to grant write access: {}",
+                extract_api_error_message(&body)
+            ));
+        }
+        return Err(anyhow!(
+            "YouTube API returned {status}: {}",
+            extract_api_error_message(&body)
+        ));
+    }
+    Ok(())
 }
 
 /// Pulls Google's human-readable `error.message` out of a failed API response,
@@ -308,7 +352,10 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    use crate::database::repository::traits::{YoutubeChannel, YoutubeRepo, YoutubeVideo};
+    use crate::database::repository::traits::{
+        WatchQueueQuery, YoutubeChannel, YoutubeRepo, YoutubeVideo,
+    };
+    use crate::dto::WatchQueueRow;
 
     use super::{
         ChannelListResponse, VideoListResponse, extract_api_error_message, extract_video_id,
@@ -577,6 +624,24 @@ mod tests {
             unimplemented!()
         }
         async fn mark_seen(&self, _video_id: &str) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn get_liked_at(&self, _video_id: &str) -> anyhow::Result<Option<i64>> {
+            unimplemented!()
+        }
+        async fn insert_like(&self, _video_id: &str, _liked_at: i64) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+        async fn get_watch_video(&self, _video_id: &str) -> anyhow::Result<Option<YoutubeVideo>> {
+            unimplemented!()
+        }
+        async fn list_watch_queue(
+            &self,
+            _query: &WatchQueueQuery,
+        ) -> anyhow::Result<Vec<WatchQueueRow>> {
+            unimplemented!()
+        }
+        async fn list_channels_for_filter(&self) -> anyhow::Result<Vec<YoutubeChannel>> {
             unimplemented!()
         }
     }

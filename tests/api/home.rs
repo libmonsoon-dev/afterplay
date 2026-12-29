@@ -3,17 +3,6 @@ use reqwest::redirect::Policy;
 
 use crate::common::TestApp;
 
-async fn save_shared(app: &TestApp, key: &str, value: &str) {
-    let resp = app
-        .client
-        .post(app.url("/api/save_shared_setting"))
-        .form(&[("key", key), ("value", value)])
-        .send()
-        .await
-        .expect("save shared setting");
-    assert_eq!(resp.status(), StatusCode::OK);
-}
-
 fn no_redirects() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(Policy::none())
@@ -22,20 +11,7 @@ fn no_redirects() -> reqwest::Client {
 }
 
 #[tokio::test]
-async fn serves_home_page_once_signed_in() {
-    let app = TestApp::new().await.expect("app");
-    save_shared(&app, "refresh_token", "1//refresh").await;
-
-    let resp = app.home().await.expect("request");
-    assert_eq!(resp.status(), StatusCode::OK);
-
-    let body = resp.text().await.expect("body");
-    assert!(body.contains("Afterplay"));
-    app.shutdown().await;
-}
-
-#[tokio::test]
-async fn signed_out_home_redirects_to_login() {
+async fn root_redirects_to_watch() {
     let app = TestApp::new().await.expect("app");
 
     let resp = no_redirects()
@@ -49,7 +25,7 @@ async fn signed_out_home_redirects_to_login() {
         resp.headers()
             .get(reqwest::header::LOCATION)
             .expect("location header"),
-        "/login"
+        "/watch"
     );
 
     let html_resp = no_redirects()
@@ -65,23 +41,8 @@ async fn signed_out_home_redirects_to_login() {
             .headers()
             .get(reqwest::header::LOCATION)
             .expect("html location header"),
-        "/login"
+        "/watch"
     );
-    app.shutdown().await;
-}
-
-#[tokio::test]
-async fn blank_refresh_token_does_not_count_as_signed_in() {
-    let app = TestApp::new().await.expect("app");
-    save_shared(&app, "refresh_token", "   ").await;
-
-    let resp = no_redirects()
-        .get(app.url("/"))
-        .send()
-        .await
-        .expect("request");
-
-    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
     app.shutdown().await;
 }
 

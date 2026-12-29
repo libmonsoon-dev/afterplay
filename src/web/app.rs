@@ -2,11 +2,13 @@ use leptos::prelude::*;
 use leptos_meta::{MetaTags, Stylesheet, Title, provide_meta_context};
 use leptos_router::{
     SsrMode, StaticSegment,
-    components::{A, Route, Router, Routes},
+    components::{A, Redirect, Route, Router, Routes},
+    path,
 };
 
 use crate::web::page::{
-    BackupsPage, HomePage, LoginPage, NotFound, SettingsPage, SubscriptionsPage, SyncPage,
+    BackupsPage, LoginPage, NotFound, SettingsPage, SubscriptionsPage, SyncPage, WatchHistory,
+    WatchIndexPage, WatchPage,
 };
 
 pub fn shell(options: LeptosOptions) -> impl IntoView {
@@ -30,6 +32,9 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 #[component]
 pub fn App() -> impl IntoView {
     provide_meta_context();
+    provide_context(WatchHistory {
+        depth: RwSignal::new(0),
+    });
 
     view! {
         <Stylesheet id="leptos" href="/pkg/afterplay.css" />
@@ -39,8 +44,8 @@ pub fn App() -> impl IntoView {
                 <aside class="sidebar">
                     <div class="brand">"Afterplay"</div>
                     <nav>
-                        <A href="/" exact=true attr:class="sidebar-link">
-                            "Home"
+                        <A href="/watch" attr:class="sidebar-link">
+                            "Watch"
                         </A>
                         <A href="/sync" attr:class="sidebar-link">
                             "Sync"
@@ -66,18 +71,22 @@ pub fn App() -> impl IntoView {
                 </aside>
                 <main class="main-content">
                     <Routes fallback=NotFound>
-                        // Async SSR awaits the sign-in resource before sending headers,
-                        // so <Redirect> can set a real HTTP status instead of a streamed
-                        // client-side redirect.
-                        <Route path=StaticSegment("") view=HomePage ssr=SsrMode::Async />
+                        <Route path=StaticSegment("") view=RootRedirect ssr=SsrMode::Async />
                         <Route path=StaticSegment("login") view=LoginPage />
                         <Route path=StaticSegment("sync") view=SyncPage />
                         <Route path=StaticSegment("backups") view=BackupsPage />
                         <Route path=StaticSegment("settings") view=SettingsPage />
                         <Route path=StaticSegment("subscriptions") view=SubscriptionsPage />
+                        <Route path=StaticSegment("watch") view=WatchIndexPage ssr=SsrMode::Async />
+                        <Route path=path!("/watch/:id") view=WatchPage ssr=SsrMode::Async />
                     </Routes>
                 </main>
             </div>
         </Router>
     }
+}
+
+#[component]
+fn RootRedirect() -> impl IntoView {
+    view! { <Redirect path="/watch" /> }
 }

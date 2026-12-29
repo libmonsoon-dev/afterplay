@@ -8,8 +8,8 @@ pub const REDIRECT_PATH: &str = "/api/v1/auth/google/callback";
 /// hence the constant instead of deriving it from the request.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8888/api/v1/auth/google/callback";
 
-/// Minimal scope: the app only reads the user's YouTube data.
-pub const SCOPE: &str = "https://www.googleapis.com/auth/youtube.readonly";
+/// Required to read subscriptions/videos and to like videos via `videos.rate`.
+pub const SCOPE: &str = "https://www.googleapis.com/auth/youtube.force-ssl";
 
 pub struct GoogleOAuthConfig {
     pub client_id: String,
@@ -68,5 +68,10 @@ mod tests {
     fn auth_url_never_sends_an_empty_client_id() {
         let config = GoogleOAuthConfig::new("client-123", "secret");
         assert!(!config.auth_url().contains("client_id=&"));
+    }
+
+    #[test]
+    fn scope_allows_rating_videos() {
+        assert_eq!(SCOPE, "https://www.googleapis.com/auth/youtube.force-ssl");
     }
 }

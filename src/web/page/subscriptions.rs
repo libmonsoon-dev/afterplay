@@ -32,8 +32,7 @@ fn format_published_at(_seconds: i64, fallback: &str) -> String {
 
 #[component]
 pub fn SubscriptionsPage() -> impl IntoView {
-    // Blocking so SSR resolves the sign-in state before headers are sent,
-    // matching HomePage's redirect behavior.
+    // Blocking so SSR resolves the sign-in state before headers are sent.
     let authenticated = Resource::new_blocking(|| (), |_| subscriptions_is_authenticated());
 
     view! {
@@ -251,10 +250,7 @@ fn SubscriptionsContent() -> impl IntoView {
                                                     if intl_ready.get() {
                                                         published_at
                                                             .map(|seconds| {
-                                                                format_published_at(
-                                                                    seconds,
-                                                                    &published_label,
-                                                                )
+                                                                format_published_at(seconds, &published_label)
                                                             })
                                                             .unwrap_or_default()
                                                     } else {

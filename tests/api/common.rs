@@ -127,10 +127,6 @@ impl TestApp {
         self.client.get(self.url("/api/v1/peer")).send().await
     }
 
-    pub async fn home(&self) -> Result<reqwest::Response, reqwest::Error> {
-        self.client.get(self.url("/")).send().await
-    }
-
     pub fn url(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.addr.port())
     }
