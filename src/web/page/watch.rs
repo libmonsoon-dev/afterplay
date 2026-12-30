@@ -5,8 +5,8 @@ use leptos_router::{
 };
 
 use crate::dto::{
-    AppError, WatchChannelOption, WatchDurationStats, WatchFilters, WatchQueueRow, WatchSeenFilter,
-    WatchSortBy, WatchSortOrder,
+    AppError, VideoType, WatchChannelOption, WatchDurationStats, WatchFilters, WatchQueueRow,
+    WatchSeenFilter, WatchSortBy, WatchSortOrder, WatchTypeFilter,
 };
 
 /// Tracks how many in-app `/watch` navigations happened in this tab, so the
@@ -117,6 +117,10 @@ fn filters_from_query(query: leptos_router::params::ParamsMap) -> WatchFilters {
             .get("seen")
             .map(|value| WatchSeenFilter::parse(&value))
             .unwrap_or_default(),
+        video_type: query
+            .get("type")
+            .map(|value| WatchTypeFilter::parse(&value))
+            .unwrap_or_default(),
         sort_by: query
             .get("sort_by")
             .map(|value| WatchSortBy::parse(&value))
@@ -141,6 +145,7 @@ fn WatchView(video_id: Signal<String>, filters: Signal<WatchFilters>) -> impl In
     let error = RwSignal::new(String::new());
     let ended_guard = RwSignal::new(String::new());
     let next_id = RwSignal::new(None::<String>);
+    let video_type = RwSignal::new(VideoType::Video);
 
     // Effects only run on the client after hydration. Entering /watch from a
     // different route creates a fresh WatchView and resets the history depth.
@@ -202,7 +207,11 @@ fn WatchView(video_id: Signal<String>, filters: Signal<WatchFilters>) -> impl In
 
     view! {
         <div class="watch-page">
-            <WatchPlayer video_id=video_id on_ended=on_ended />
+            <WatchPlayer
+                video_id=video_id
+                video_type=Signal::derive(move || video_type.get())
+                on_ended=on_ended
+            />
             <Suspense fallback=|| {
                 view! { <p>"Loading…"</p> }
             }>
@@ -214,6 +223,14 @@ fn WatchView(video_id: Signal<String>, filters: Signal<WatchFilters>) -> impl In
                                 let can_go_back = history.get() > 0;
                                 let first = page.queue.first().map(|row| row.video_id.clone());
                                 next_id.set(first.clone());
+                                let current_type = page
+                                    .video
+                                    .as_ref()
+                                    .map(|video| video.video_type)
+                                    .unwrap_or_default();
+                                if video_type.get_untracked() != current_type {
+                                    video_type.set(current_type);
+                                }
                                 let next_path = first
                                     .as_ref()
                                     .map(|id| page.filters.watch_path(id));
@@ -261,14 +278,20 @@ fn WatchView(video_id: Signal<String>, filters: Signal<WatchFilters>) -> impl In
 /// Renders the player container and mounts the YouTube Iframe API on hydration.
 #[component]
 #[allow(unused_variables)]
-fn WatchPlayer(video_id: Signal<String>, on_ended: Callback<()>) -> impl IntoView {
+fn WatchPlayer(
+    video_id: Signal<String>,
+    video_type: Signal<VideoType>,
+    on_ended: Callback<()>,
+) -> impl IntoView {
     #[cfg(feature = "hydrate")]
     Effect::new(move |_| {
         let id = video_id.get();
         if id.is_empty() {
             client_js::destroy_player();
         } else {
-            client_js::mount_player(&id, move || on_ended.run(()));
+            client_js::mount_player(&id, video_type.get() == VideoType::Short, move || {
+                on_ended.run(());
+            });
         }
     });
 
@@ -385,6 +408,22 @@ fn WatchFiltersBar(
                 </select>
             </label>
             <label>
+                "Type"
+                <select
+                    prop:value=move || filters.get().video_type.as_str()
+                    on:change=move |ev| {
+                        let mut next = filters.get_untracked();
+                        next.video_type = WatchTypeFilter::parse(&event_target_value(&ev));
+                        apply.run(next);
+                    }
+                >
+                    <option value="all">"All types"</option>
+                    <option value="video">"Video"</option>
+                    <option value="short">"Short"</option>
+                    <option value="live">"Live"</option>
+                </select>
+            </label>
+            <label>
                 "Channel"
                 <select
                     prop:value=move || filters.get().channel.clone().unwrap_or_default()
@@ -493,7 +532,7 @@ fn WatchQueueTable(
     let body = if queue.is_empty() {
         view! {
             <tr>
-                <td colspan="5" class="empty">
+                <td colspan="6" class="empty">
                     "No videos"
                 </td>
             </tr>
@@ -543,6 +582,7 @@ fn WatchQueueTable(
                             }}
                         </td>
                         <td>{format_duration(duration_seconds)}</td>
+                        <td>{row.video_type.label()}</td>
                         <td>{seen}</td>
                     </tr>
                 }
@@ -560,6 +600,7 @@ fn WatchQueueTable(
                     <th>"Channel"</th>
                     <th>"Published"</th>
                     <th>"Duration"</th>
+                    <th>"Type"</th>
                     <th>"Status"</th>
                 </tr>
             </thead>
@@ -628,6 +669,7 @@ async fn watch_load_page(
                 thumbnail_url: v.thumbnail_url,
                 published_at: v.published_at,
                 duration_seconds: v.duration_seconds,
+                video_type: v.video_type,
                 seen_at: v.seen_at,
             })
         }
@@ -717,6 +759,39 @@ mod client_js {
     #[wasm_bindgen(inline_js = r#"
         var __afterplayOnEnded = null;
         var __afterplayPendingVideoId = null;
+        var __afterplayPlayer = null;
+        var __afterplayShortMode = false;
+        var __afterplayShortPoll = null;
+        var __afterplayShortFired = false;
+        var __afterplayShortPrevTime = null;
+        var __afterplayCurrentVideoId = null;
+        function __afterplayTriggerEnded() {
+            __afterplayShortFired = true;
+            if (typeof __afterplayOnEnded === 'function') __afterplayOnEnded();
+        }
+        function __afterplayCheckShortEnd() {
+            if (!__afterplayShortMode || __afterplayShortFired) return;
+            var player = __afterplayPlayer;
+            if (!player || typeof player.getCurrentTime !== 'function') return;
+            var current = player.getCurrentTime();
+            var duration = player.getDuration();
+            if (typeof current !== 'number' || !isFinite(current)) return;
+            var durationKnown = typeof duration === 'number' && duration > 0 && isFinite(duration);
+            var finished = durationKnown && current >= duration - 0.25;
+            var looped = typeof __afterplayShortPrevTime === 'number'
+                && __afterplayShortPrevTime >= 1
+                && current < __afterplayShortPrevTime - 1
+                && (!durationKnown || __afterplayShortPrevTime >= duration - 1);
+            __afterplayShortPrevTime = current;
+            if (finished || looped) __afterplayTriggerEnded();
+        }
+        export function setYouTubeShortMode(isShort) {
+            if (__afterplayShortPoll) { clearInterval(__afterplayShortPoll); __afterplayShortPoll = null; }
+            __afterplayShortMode = !!isShort;
+            __afterplayShortFired = false;
+            __afterplayShortPrevTime = null;
+            if (__afterplayShortMode) __afterplayShortPoll = setInterval(__afterplayCheckShortEnd, 250);
+        }
         export function ensureYouTubeIframeApi(onReady) {
             if (window.YT && window.YT.Player) { onReady(); return; }
             var prev = window.onYouTubeIframeAPIReady;
@@ -735,28 +810,33 @@ mod client_js {
         export function setYouTubeOnEnded(cb) { __afterplayOnEnded = cb; }
         export function setYouTubePendingVideoId(videoId) { __afterplayPendingVideoId = videoId; }
         export function ytCreatePlayer(elementId) {
-            return new window.YT.Player(elementId, {
+            __afterplayPlayer = new window.YT.Player(elementId, {
                 host: 'https://www.youtube-nocookie.com',
                 playerVars: { enablejsapi: 1, origin: window.location.origin },
                 events: {
                     onReady: function (event) {
                         if (__afterplayPendingVideoId) {
+                            __afterplayCurrentVideoId = __afterplayPendingVideoId;
                             event.target.loadVideoById(__afterplayPendingVideoId);
                             __afterplayPendingVideoId = null;
                         }
                     },
                     onStateChange: function (event) {
-                        if (event.data === 0 && typeof __afterplayOnEnded === 'function') {
-                            __afterplayOnEnded();
-                        }
+                        if (event.data === 0) __afterplayTriggerEnded();
                     }
                 }
             });
+            return __afterplayPlayer;
         }
         export function ytDestroyPlayer(player) {
+            if (__afterplayShortPoll) { clearInterval(__afterplayShortPoll); __afterplayShortPoll = null; }
+            __afterplayPlayer = null;
+            __afterplayCurrentVideoId = null;
             if (player && typeof player.destroy === 'function') player.destroy();
         }
         export function ytLoadVideo(player, videoId) {
+            if (__afterplayCurrentVideoId === videoId) return;
+            __afterplayCurrentVideoId = videoId;
             if (player && typeof player.loadVideoById === 'function') player.loadVideoById(videoId);
         }
         export function ytIsConnected(player) {
@@ -772,6 +852,7 @@ mod client_js {
     extern "C" {
         fn ensureYouTubeIframeApi(on_ready: &JsValue);
         fn setYouTubeOnEnded(cb: &JsValue);
+        fn setYouTubeShortMode(is_short: bool);
         fn setYouTubePendingVideoId(video_id: &str);
         fn ytCreatePlayer(element_id: &str) -> JsValue;
         fn ytDestroyPlayer(player: &JsValue);
@@ -785,7 +866,7 @@ mod client_js {
         static ON_ENDED: RefCell<Option<Closure<dyn FnMut()>>> = const { RefCell::new(None) };
     }
 
-    pub fn mount_player(video_id: &str, on_ended: impl Fn() + 'static) {
+    pub fn mount_player(video_id: &str, is_short: bool, on_ended: impl Fn() + 'static) {
         if video_id.trim().is_empty() {
             destroy_player();
             return;
@@ -793,6 +874,7 @@ mod client_js {
 
         let callback = Closure::new(on_ended);
         setYouTubeOnEnded(callback.as_ref());
+        setYouTubeShortMode(is_short);
         ON_ENDED.with(|cell| *cell.borrow_mut() = Some(callback));
         setYouTubePendingVideoId(video_id);
 
@@ -829,6 +911,7 @@ mod client_js {
 
     pub fn destroy_player() {
         setYouTubePendingVideoId("");
+        setYouTubeShortMode(false);
         PLAYER.with(|cell| {
             if let Some(old) = cell.borrow_mut().take() {
                 ytDestroyPlayer(&old);

@@ -73,6 +73,7 @@ The whole tree is currently leptosfmt-clean; keep it that way.
 - Migrations in `migrations/` are **embedded at startup** (`src/database/sqlite/mod.rs::embed_migrations!`, `build.rs` reruns on `migrations/` changes). There is no separate migrate step and no `diesel.toml` / `src/schema.rs` codegen — `diesel` CLI is used only to scaffold migration dirs.
 - `migrations/` is currently empty (only `.gitkeep`); the runtime works fine with zero migrations.
 - DB path: always `dirs::data_dir()/afterplay/afterplay.sqlite` (`sqlite::Config::new()`; no env override). Tests use an in-memory DB and never touch this file.
+- Schema-changing migrations must use cr-sqlite's alter wrapper: wrap the DDL with `SELECT crsql_begin_alter('<table>');` before and `SELECT crsql_commit_alter('<table>');` after.
 
 ## Run the server without cargo-leptos (verified)
 

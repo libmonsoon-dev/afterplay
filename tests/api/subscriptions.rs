@@ -257,3 +257,64 @@ async fn save_videos_deduplicates_by_video_id() {
     assert_eq!(second.json::<usize>().await.expect("second count"), 0);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn save_videos_upgrades_type_from_exact_url_hint() {
+    let app = TestApp::new().await.expect("app");
+    save_shared(&app, "refresh_token", "1//refresh").await;
+
+    let mut video = serde_json::json!({
+        "video_id": "dQw4w9WgXcQ",
+        "channel_id": "UC123",
+        "channel_title": "Example Channel",
+        "channel_thumbnail_url": null,
+        "title": "Example Video",
+        "thumbnail_url": null,
+        "published_at": 1714561800,
+        "duration_seconds": 333
+    });
+    let payload = serde_json::json!({ "videos": [video.clone()] });
+    let resp = app
+        .client
+        .post(app.url("/api/save_videos"))
+        .json(&payload)
+        .send()
+        .await
+        .expect("initial save");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.json::<usize>().await.expect("count"), 1);
+
+    video["video_type"] = serde_json::json!(1);
+    let resp = app
+        .client
+        .post(app.url("/api/save_videos"))
+        .json(&serde_json::json!({ "videos": [video.clone()] }))
+        .send()
+        .await
+        .expect("upgrade save");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.json::<usize>().await.expect("count"), 1);
+
+    video["video_type"] = serde_json::json!(0);
+    let resp = app
+        .client
+        .post(app.url("/api/save_videos"))
+        .json(&serde_json::json!({ "videos": [video] }))
+        .send()
+        .await
+        .expect("plain save");
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.json::<usize>().await.expect("count"), 0);
+
+    let resp = app
+        .client
+        .post(app.url("/api/watch_load_page"))
+        .json(&serde_json::json!({ "video_id": "dQw4w9WgXcQ", "filters": {} }))
+        .send()
+        .await
+        .expect("load watch page");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: serde_json::Value = resp.json().await.expect("json");
+    assert_eq!(body["video"]["video_type"], 1);
+    app.shutdown().await;
+}

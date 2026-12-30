@@ -82,7 +82,93 @@ impl std::fmt::Display for AppError {
 impl From<anyhow::Error> for AppError {
     fn from(err: anyhow::Error) -> Self {
         tracing::error!(?err, "server function failed");
-        Self::new(err.to_string())
+        Self::new(format!("{err:#}"))
+    }
+}
+
+/// Numeric video type stored in `youtube_videos.video_type`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "i64", into = "i64")]
+#[repr(i64)]
+pub enum VideoType {
+    #[default]
+    Video = 0,
+    Short = 1,
+    Live = 2,
+}
+
+impl VideoType {
+    pub fn from_code(code: i64) -> Self {
+        match code {
+            1 => Self::Short,
+            2 => Self::Live,
+            _ => Self::Video,
+        }
+    }
+
+    pub fn code(self) -> i64 {
+        self as i64
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Video => "Video",
+            Self::Short => "Short",
+            Self::Live => "Live",
+        }
+    }
+}
+
+impl From<i64> for VideoType {
+    fn from(code: i64) -> Self {
+        Self::from_code(code)
+    }
+}
+
+impl From<VideoType> for i64 {
+    fn from(value: VideoType) -> Self {
+        value.code()
+    }
+}
+
+/// Type filter for the `/watch` queue, stored in URL query params.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchTypeFilter {
+    #[default]
+    All,
+    Video,
+    Short,
+    Live,
+}
+
+impl WatchTypeFilter {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Video => "video",
+            Self::Short => "short",
+            Self::Live => "live",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "video" => Self::Video,
+            "short" => Self::Short,
+            "live" => Self::Live,
+            _ => Self::All,
+        }
+    }
+
+    /// SQL code for `video_type`, with -1 meaning no filter.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::All => -1,
+            Self::Video => VideoType::Video.code(),
+            Self::Short => VideoType::Short.code(),
+            Self::Live => VideoType::Live.code(),
+        }
     }
 }
 
@@ -97,6 +183,8 @@ pub struct VideoDetails {
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
     pub duration_seconds: i64,
+    #[serde(default)]
+    pub video_type: VideoType,
     /// Server-local time label rendered during SSR and initial hydration.
     pub published_label: Option<String>,
 }
@@ -203,6 +291,8 @@ pub struct WatchFilters {
     #[serde(default)]
     pub seen: WatchSeenFilter,
     #[serde(default)]
+    pub video_type: WatchTypeFilter,
+    #[serde(default)]
     pub sort_by: WatchSortBy,
     #[serde(default)]
     pub sort_order: WatchSortOrder,
@@ -231,6 +321,9 @@ impl WatchFilters {
         }
         if self.seen != WatchSeenFilter::default() {
             params.push(("seen", self.seen.as_str().to_string()));
+        }
+        if self.video_type != WatchTypeFilter::default() {
+            params.push(("type", self.video_type.as_str().to_string()));
         }
         if self.sort_by != WatchSortBy::default() {
             params.push(("sort_by", self.sort_by.as_str().to_string()));
@@ -276,6 +369,7 @@ pub struct WatchQueueRow {
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
     pub duration_seconds: i64,
+    pub video_type: VideoType,
     /// Server-local time label rendered during SSR and initial hydration.
     pub published_label: Option<String>,
     pub seen_at: Option<i64>,
@@ -291,6 +385,7 @@ pub struct WatchVideo {
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
     pub duration_seconds: i64,
+    pub video_type: VideoType,
     pub seen_at: Option<i64>,
 }
 
@@ -330,16 +425,17 @@ mod tests {
         let filters = WatchFilters {
             channel: Some("UC123".to_string()),
             seen: WatchSeenFilter::Seen,
+            video_type: WatchTypeFilter::Short,
             sort_by: WatchSortBy::PublishedAt,
             sort_order: WatchSortOrder::Asc,
         };
         assert_eq!(
             filters.query_suffix(),
-            "?channel=UC123&seen=seen&sort_order=asc"
+            "?channel=UC123&seen=seen&type=short&sort_order=asc"
         );
         assert_eq!(
             filters.watch_path("dQw4w9WgXcQ"),
-            "/watch/dQw4w9WgXcQ?channel=UC123&seen=seen&sort_order=asc"
+            "/watch/dQw4w9WgXcQ?channel=UC123&seen=seen&type=short&sort_order=asc"
         );
     }
 
@@ -347,8 +443,26 @@ mod tests {
     fn filter_parsers_fall_back_to_defaults() {
         assert_eq!(WatchSeenFilter::parse("bogus"), WatchSeenFilter::Unseen);
         assert_eq!(WatchSeenFilter::parse("all"), WatchSeenFilter::All);
+        assert_eq!(WatchTypeFilter::parse("bogus"), WatchTypeFilter::All);
+        assert_eq!(WatchTypeFilter::parse("short"), WatchTypeFilter::Short);
+        assert_eq!(WatchTypeFilter::parse("live"), WatchTypeFilter::Live);
+        assert_eq!(WatchTypeFilter::parse("video"), WatchTypeFilter::Video);
         assert_eq!(WatchSortBy::parse("bogus"), WatchSortBy::PublishedAt);
         assert_eq!(WatchSortOrder::parse("asc"), WatchSortOrder::Asc);
         assert_eq!(WatchSortOrder::parse("bogus"), WatchSortOrder::Desc);
+    }
+
+    #[test]
+    fn video_type_serializes_as_integer_code() {
+        assert_eq!(serde_json::to_string(&VideoType::Video).unwrap(), "0");
+        assert_eq!(serde_json::to_string(&VideoType::Short).unwrap(), "1");
+        assert_eq!(serde_json::to_string(&VideoType::Live).unwrap(), "2");
+        assert_eq!(
+            serde_json::from_str::<VideoType>("1").unwrap(),
+            VideoType::Short
+        );
+        assert_eq!(VideoType::from_code(99), VideoType::Video);
+        assert_eq!(WatchTypeFilter::Short.code(), 1);
+        assert_eq!(WatchTypeFilter::All.code(), -1);
     }
 }

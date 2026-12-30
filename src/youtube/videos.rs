@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::database::repository::LocalSettingsRepo;
 use crate::database::repository::traits::{YoutubeChannel, YoutubeRepo};
-use crate::dto::VideoDetails;
+use crate::dto::{VideoDetails, VideoType};
 use crate::settings_keys::LocalSettingsKey;
 use crate::youtube::token;
 
@@ -45,6 +45,23 @@ pub fn extract_video_id(input: &str) -> Option<String> {
         Some(id)
     } else {
         None
+    }
+}
+
+/// Extracts an exact video type hint from the URL path, when present.
+pub fn video_type_from_url(input: &str) -> Option<VideoType> {
+    let url = url::Url::parse(input.trim()).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    if !matches!(
+        host.as_str(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com"
+    ) {
+        return None;
+    }
+    match url.path_segments()?.next()? {
+        "shorts" => Some(VideoType::Short),
+        "live" => Some(VideoType::Live),
+        _ => None,
     }
 }
 
@@ -88,7 +105,7 @@ async fn fetch_video_from(
     .await?;
     let parsed: VideoListResponse =
         serde_json::from_str(&body).context("parse videos.list response")?;
-    map_video_list(&video_id, parsed)
+    map_video_list(&video_id, video_type_from_url(input), parsed)
 }
 
 /// Fetches channel title and avatar from `channels.list`.
@@ -193,6 +210,7 @@ pub async fn like_video(
         .post(RATE_ENDPOINT)
         .query(&[("id", video_id), ("rating", "like")])
         .bearer_auth(access_token)
+        .header(reqwest::header::CONTENT_LENGTH, 0)
         .send()
         .await
         .context("send videos.rate request")?;
@@ -246,7 +264,11 @@ struct ApiErrorDetail {
     message: Option<String>,
 }
 
-fn map_video_list(video_id: &str, response: VideoListResponse) -> Result<VideoDetails> {
+fn map_video_list(
+    video_id: &str,
+    url_type: Option<VideoType>,
+    response: VideoListResponse,
+) -> Result<VideoDetails> {
     let item = response
         .items
         .into_iter()
@@ -267,6 +289,10 @@ fn map_video_list(video_id: &str, response: VideoListResponse) -> Result<VideoDe
         .as_ref()
         .map(|d| parse_duration_seconds(&d.duration))
         .unwrap_or(0);
+    let video_type = url_type.unwrap_or(match snippet.live_broadcast_content.as_str() {
+        "live" | "upcoming" => VideoType::Live,
+        _ => VideoType::Video,
+    });
 
     Ok(VideoDetails {
         video_id: video_id.to_owned(),
@@ -277,6 +303,7 @@ fn map_video_list(video_id: &str, response: VideoListResponse) -> Result<VideoDe
         thumbnail_url,
         published_at: Some(published_at),
         duration_seconds,
+        video_type,
         published_label: Some(crate::dto::format_local_timestamp(published_at)),
     })
 }
@@ -390,6 +417,8 @@ struct Snippet {
     thumbnails: Thumbnails,
     #[serde(rename = "publishedAt")]
     published_at: String,
+    #[serde(default, rename = "liveBroadcastContent")]
+    live_broadcast_content: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -416,10 +445,12 @@ mod tests {
     };
     use crate::dto::WatchQueueRow;
 
+    use crate::dto::VideoType;
+
     use super::{
         ChannelListResponse, VideoListResponse, extract_api_error_message, extract_video_id,
         fetch_channel_from, fetch_video_from, map_channel_list, map_video_list,
-        parse_duration_seconds, resolve_channel,
+        parse_duration_seconds, resolve_channel, video_type_from_url,
     };
 
     const ID: &str = "dQw4w9WgXcQ";
@@ -459,6 +490,23 @@ mod tests {
     }
 
     #[test]
+    fn extracts_video_type_from_url() {
+        assert_eq!(
+            video_type_from_url("https://www.youtube.com/shorts/dQw4w9WgXcQ"),
+            Some(VideoType::Short)
+        );
+        assert_eq!(
+            video_type_from_url("https://www.youtube.com/live/dQw4w9WgXcQ"),
+            Some(VideoType::Live)
+        );
+        assert_eq!(
+            video_type_from_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            None
+        );
+        assert_eq!(video_type_from_url("https://youtu.be/dQw4w9WgXcQ"), None);
+    }
+
+    #[test]
     fn maps_snippet_using_medium_thumbnail() {
         let json = r#"{
             "items": [{
@@ -467,6 +515,7 @@ mod tests {
                     "channelTitle": "Example Channel",
                     "title": "Example Video",
                     "publishedAt": "2024-05-01T12:30:00Z",
+                    "liveBroadcastContent": "none",
                     "thumbnails": {
                         "default": {"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"},
                         "medium": {"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"}
@@ -476,9 +525,10 @@ mod tests {
             }]
         }"#;
         let response: VideoListResponse = serde_json::from_str(json).expect("parse");
-        let details = map_video_list(ID, response).expect("map");
+        let details = map_video_list(ID, None, response).expect("map");
 
         assert_eq!(details.video_id, ID);
+        assert_eq!(details.video_type, VideoType::Video);
         assert_eq!(details.channel_id, "UC123");
         assert_eq!(details.title, "Example Video");
         assert_eq!(
@@ -512,12 +562,59 @@ mod tests {
             }]
         }"#;
         let response: VideoListResponse = serde_json::from_str(json).expect("parse");
-        let details = map_video_list(ID, response).expect("map");
+        let details = map_video_list(ID, None, response).expect("map");
         assert_eq!(
             details.thumbnail_url.as_deref(),
             Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg")
         );
         assert_eq!(details.duration_seconds, 0);
+    }
+
+    #[test]
+    fn url_type_takes_precedence_over_live_broadcast_content() {
+        let json = r#"{
+            "items": [{
+                "snippet": {
+                    "channelId": "UC123",
+                    "channelTitle": "Example Channel",
+                    "title": "Example Short",
+                    "publishedAt": "2024-05-01T12:30:00Z",
+                    "liveBroadcastContent": "live",
+                    "thumbnails": {}
+                },
+                "contentDetails": { "duration": "PT30S" }
+            }]
+        }"#;
+        let response: VideoListResponse = serde_json::from_str(json).expect("parse");
+        let details = map_video_list(ID, Some(VideoType::Short), response).expect("map");
+        assert_eq!(details.video_type, VideoType::Short);
+    }
+
+    #[test]
+    fn maps_live_and_upcoming_broadcasts_to_live() {
+        for broadcast in ["live", "upcoming"] {
+            let json = format!(
+                r#"{{
+                    "items": [{{
+                        "snippet": {{
+                            "channelId": "UC123",
+                            "channelTitle": "Example Channel",
+                            "title": "Example Stream",
+                            "publishedAt": "2024-05-01T12:30:00Z",
+                            "liveBroadcastContent": "{broadcast}",
+                            "thumbnails": {{}}
+                        }}
+                    }}]
+                }}"#
+            );
+            let response: VideoListResponse = serde_json::from_str(&json).expect("parse");
+            let details = map_video_list(ID, None, response).expect("map");
+            assert_eq!(
+                details.video_type,
+                VideoType::Live,
+                "broadcast: {broadcast}"
+            );
+        }
     }
 
     #[test]
@@ -533,7 +630,7 @@ mod tests {
     #[test]
     fn errors_when_video_is_missing() {
         let response: VideoListResponse = serde_json::from_str(r#"{"items": []}"#).expect("parse");
-        let err = map_video_list(ID, response).expect_err("empty items should fail");
+        let err = map_video_list(ID, None, response).expect_err("empty items should fail");
         assert!(err.to_string().contains(ID));
     }
 

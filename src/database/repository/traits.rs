@@ -1,7 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 
-use crate::dto::{WatchDurationStats, WatchFilters, WatchQueueRow};
+use crate::dto::{VideoType, WatchDurationStats, WatchFilters, WatchQueueRow};
 use crate::settings_keys::{LocalSettingsKey, SettingsKey};
 
 #[async_trait]
@@ -26,6 +26,7 @@ pub struct YoutubeVideo {
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
     pub duration_seconds: i64,
+    pub video_type: VideoType,
     pub seen_at: Option<i64>,
 }
 

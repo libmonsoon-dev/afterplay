@@ -352,6 +352,7 @@ async fn save_videos(videos: Vec<VideoDetails>) -> Result<usize, AppError> {
             thumbnail_url: video.thumbnail_url,
             published_at: video.published_at,
             duration_seconds: video.duration_seconds,
+            video_type: video.video_type,
             seen_at: None,
         })
         .collect::<Vec<_>>();
