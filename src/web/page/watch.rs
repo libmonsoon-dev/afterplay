@@ -5,8 +5,8 @@ use leptos_router::{
 };
 
 use crate::dto::{
-    AppError, WatchChannelOption, WatchFilters, WatchQueueRow, WatchSeenFilter, WatchSortBy,
-    WatchSortOrder,
+    AppError, WatchChannelOption, WatchDurationStats, WatchFilters, WatchQueueRow, WatchSeenFilter,
+    WatchSortBy, WatchSortOrder,
 };
 
 /// Tracks how many in-app `/watch` navigations happened in this tab, so the
@@ -238,6 +238,7 @@ fn WatchView(video_id: Signal<String>, filters: Signal<WatchFilters>) -> impl In
                                     />
                                     <WatchQueueTable
                                         queue=page.queue
+                                        stats=page.stats
                                         filters=page.filters
                                         go_to=go_to
                                     />
@@ -453,19 +454,46 @@ fn format_published_at(_seconds: i64, fallback: &str) -> String {
     fallback.to_string()
 }
 
+fn format_duration(seconds: i64) -> String {
+    if seconds <= 0 {
+        return String::new();
+    }
+    let h = seconds / 3600;
+    let m = (seconds % 3600) / 60;
+    let s = seconds % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 #[component]
 fn WatchQueueTable(
     queue: Vec<WatchQueueRow>,
+    stats: WatchDurationStats,
     filters: WatchFilters,
     go_to: Callback<String>,
 ) -> impl IntoView {
+    let duration_label = format_duration(stats.total_duration_seconds);
+    let duration_label = if duration_label.is_empty() {
+        "0:00".to_string()
+    } else {
+        duration_label
+    };
+    let video_word = if stats.video_count == 1 {
+        "video"
+    } else {
+        "videos"
+    };
+    let summary = format!("{} {video_word}, {duration_label} total", stats.video_count);
     let intl_ready = RwSignal::new(false);
     Effect::new(move |_| intl_ready.set(true));
 
     let body = if queue.is_empty() {
         view! {
             <tr>
-                <td colspan="4" class="empty">
+                <td colspan="5" class="empty">
                     "No videos"
                 </td>
             </tr>
@@ -478,6 +506,7 @@ fn WatchQueueTable(
                 let path = filters.watch_path(&row.video_id);
                 let on_click_path = path.clone();
                 let published_at = row.published_at;
+                let duration_seconds = row.duration_seconds;
                 let published_label = row.published_label.unwrap_or_default();
                 let seen = if row.seen_at.is_some() {
                     "Seen"
@@ -513,6 +542,7 @@ fn WatchQueueTable(
                                 }
                             }}
                         </td>
+                        <td>{format_duration(duration_seconds)}</td>
                         <td>{seen}</td>
                     </tr>
                 }
@@ -522,12 +552,14 @@ fn WatchQueueTable(
     };
 
     view! {
+        <p class="watch-stats">{summary}</p>
         <table class="watch-queue">
             <thead>
                 <tr>
                     <th>"Title"</th>
                     <th>"Channel"</th>
                     <th>"Published"</th>
+                    <th>"Duration"</th>
                     <th>"Status"</th>
                 </tr>
             </thead>
@@ -595,6 +627,7 @@ async fn watch_load_page(
                 title: v.title,
                 thumbnail_url: v.thumbnail_url,
                 published_at: v.published_at,
+                duration_seconds: v.duration_seconds,
                 seen_at: v.seen_at,
             })
         }
@@ -620,12 +653,14 @@ async fn watch_load_page(
             channel_id: channel.channel_id,
         })
         .collect();
+    let stats = repo.watch_duration_stats(&filters).await?;
     Ok(WatchPageData {
         video: current,
         liked,
         queue,
         channels,
         filters,
+        stats,
     })
 }
 

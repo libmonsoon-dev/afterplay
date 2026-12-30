@@ -79,7 +79,10 @@ async fn fetch_video_from(
         client,
         endpoint,
         access_token,
-        &[("part", "snippet"), ("id", video_id.as_str())],
+        &[
+            ("part", "snippet,contentDetails"),
+            ("id", video_id.as_str()),
+        ],
         "videos.list",
     )
     .await?;
@@ -259,6 +262,11 @@ fn map_video_list(video_id: &str, response: VideoListResponse) -> Result<VideoDe
         .medium
         .or(snippet.thumbnails.default)
         .map(|thumbnail| thumbnail.url);
+    let duration_seconds = item
+        .content_details
+        .as_ref()
+        .map(|d| parse_duration_seconds(&d.duration))
+        .unwrap_or(0);
 
     Ok(VideoDetails {
         video_id: video_id.to_owned(),
@@ -268,8 +276,51 @@ fn map_video_list(video_id: &str, response: VideoListResponse) -> Result<VideoDe
         title: snippet.title,
         thumbnail_url,
         published_at: Some(published_at),
+        duration_seconds,
         published_label: Some(crate::dto::format_local_timestamp(published_at)),
     })
+}
+
+fn parse_duration_seconds(iso: &str) -> i64 {
+    // ISO 8601 duration like PT1H2M3S. Unsupported/malformed => 0.
+    let Some(rest) = iso.strip_prefix("PT") else {
+        return 0;
+    };
+    if rest.is_empty() {
+        return 0;
+    }
+    let mut total: i64 = 0;
+    let mut n: i64 = 0;
+    let mut saw_digit = false;
+    let mut saw_unit = false;
+    for b in rest.bytes() {
+        match b {
+            b'0'..=b'9' => {
+                n = n.saturating_mul(10).saturating_add((b - b'0') as i64);
+                saw_digit = true;
+            }
+            b'H' => {
+                total = total.saturating_add(n.saturating_mul(3600));
+                n = 0;
+                saw_unit = true;
+            }
+            b'M' => {
+                total = total.saturating_add(n.saturating_mul(60));
+                n = 0;
+                saw_unit = true;
+            }
+            b'S' => {
+                total = total.saturating_add(n);
+                n = 0;
+                saw_unit = true;
+            }
+            _ => return 0,
+        }
+    }
+    if !saw_digit || !saw_unit || n != 0 {
+        return 0;
+    }
+    total
 }
 
 fn map_channel_list(channel_id: &str, response: ChannelListResponse) -> Result<YoutubeChannel> {
@@ -319,6 +370,14 @@ struct VideoListResponse {
 #[derive(Debug, Deserialize)]
 struct VideoItem {
     snippet: Snippet,
+    #[serde(rename = "contentDetails")]
+    content_details: Option<ContentDetails>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ContentDetails {
+    #[serde(default)]
+    duration: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -359,7 +418,8 @@ mod tests {
 
     use super::{
         ChannelListResponse, VideoListResponse, extract_api_error_message, extract_video_id,
-        fetch_channel_from, fetch_video_from, map_channel_list, map_video_list, resolve_channel,
+        fetch_channel_from, fetch_video_from, map_channel_list, map_video_list,
+        parse_duration_seconds, resolve_channel,
     };
 
     const ID: &str = "dQw4w9WgXcQ";
@@ -411,7 +471,8 @@ mod tests {
                         "default": {"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg"},
                         "medium": {"url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"}
                     }
-                }
+                },
+                "contentDetails": { "duration": "PT5M33S" }
             }]
         }"#;
         let response: VideoListResponse = serde_json::from_str(json).expect("parse");
@@ -432,6 +493,7 @@ mod tests {
                     .timestamp()
             )
         );
+        assert_eq!(details.duration_seconds, 333);
     }
 
     #[test]
@@ -455,6 +517,17 @@ mod tests {
             details.thumbnail_url.as_deref(),
             Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/default.jpg")
         );
+        assert_eq!(details.duration_seconds, 0);
+    }
+
+    #[test]
+    fn parses_iso8601_duration() {
+        assert_eq!(parse_duration_seconds("PT5M33S"), 333);
+        assert_eq!(parse_duration_seconds("PT1H2M3S"), 3723);
+        assert_eq!(parse_duration_seconds("PT45S"), 45);
+        assert_eq!(parse_duration_seconds("PT0S"), 0);
+        assert_eq!(parse_duration_seconds(""), 0);
+        assert_eq!(parse_duration_seconds("P1DT2H"), 0);
     }
 
     #[test]
@@ -639,6 +712,12 @@ mod tests {
             &self,
             _query: &WatchQueueQuery,
         ) -> anyhow::Result<Vec<WatchQueueRow>> {
+            unimplemented!()
+        }
+        async fn watch_duration_stats(
+            &self,
+            _filters: &crate::dto::WatchFilters,
+        ) -> anyhow::Result<crate::dto::WatchDurationStats> {
             unimplemented!()
         }
         async fn list_channels_for_filter(&self) -> anyhow::Result<Vec<YoutubeChannel>> {

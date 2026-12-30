@@ -6,3 +6,4 @@ mod peer;
 mod settings;
 mod subscriptions;
 mod sync;
+mod watch;

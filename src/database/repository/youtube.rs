@@ -7,7 +7,7 @@ use crate::database::repository::traits::{
     WatchQueueQuery, YoutubeChannel, YoutubeRepo, YoutubeVideo,
 };
 use crate::database::sqlite::Sqlite;
-use crate::dto::{WatchQueueRow, WatchSeenFilter};
+use crate::dto::{WatchDurationStats, WatchFilters, WatchQueueRow, WatchSeenFilter};
 
 #[derive(Clone)]
 pub struct YoutubeRepoImpl {
@@ -92,13 +92,14 @@ impl YoutubeRepo for YoutubeRepoImpl {
         let now = chrono::Utc::now().timestamp();
         for video in videos {
             let result = diesel::sql_query(
-                "INSERT OR IGNORE INTO youtube_videos (video_id, channel_id, title, thumbnail_url, published_at, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO youtube_videos (video_id, channel_id, title, thumbnail_url, published_at, duration_seconds, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             )
             .bind::<diesel::sql_types::Text, _>(&video.video_id)
             .bind::<diesel::sql_types::Text, _>(&video.channel_id)
             .bind::<diesel::sql_types::Text, _>(&video.title)
             .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(&video.thumbnail_url)
             .bind::<diesel::sql_types::Nullable<diesel::sql_types::BigInt>, _>(video.published_at)
+            .bind::<diesel::sql_types::BigInt, _>(video.duration_seconds)
             .bind::<diesel::sql_types::BigInt, _>(now)
             .execute(&mut *conn)
             .await?;
@@ -110,9 +111,9 @@ impl YoutubeRepo for YoutubeRepoImpl {
     async fn list_videos(&self, include_seen: bool) -> Result<Vec<YoutubeVideo>> {
         let mut conn = self.db.conn.lock().await;
         let query = if include_seen {
-            "SELECT video_id, channel_id, title, thumbnail_url, published_at, seen_at FROM youtube_videos ORDER BY COALESCE(published_at, fetched_at) DESC"
+            "SELECT video_id, channel_id, title, thumbnail_url, published_at, duration_seconds, seen_at FROM youtube_videos ORDER BY COALESCE(published_at, fetched_at) DESC"
         } else {
-            "SELECT video_id, channel_id, title, thumbnail_url, published_at, seen_at FROM youtube_videos WHERE seen_at IS NULL ORDER BY COALESCE(published_at, fetched_at) DESC"
+            "SELECT video_id, channel_id, title, thumbnail_url, published_at, duration_seconds, seen_at FROM youtube_videos WHERE seen_at IS NULL ORDER BY COALESCE(published_at, fetched_at) DESC"
         };
         let results: Vec<YoutubeVideoRow> = diesel::sql_query(query).load(&mut *conn).await?;
         Ok(results
@@ -123,6 +124,7 @@ impl YoutubeRepo for YoutubeRepoImpl {
                 title: r.title,
                 thumbnail_url: r.thumbnail_url,
                 published_at: r.published_at,
+                duration_seconds: r.duration_seconds,
                 seen_at: r.seen_at,
             })
             .collect())
@@ -165,7 +167,7 @@ impl YoutubeRepo for YoutubeRepoImpl {
     async fn get_watch_video(&self, video_id: &str) -> Result<Option<YoutubeVideo>> {
         let mut conn = self.db.conn.lock().await;
         let result = diesel::sql_query(
-            "SELECT video_id, channel_id, title, thumbnail_url, published_at, seen_at FROM youtube_videos WHERE video_id = ?",
+            "SELECT video_id, channel_id, title, thumbnail_url, published_at, duration_seconds, seen_at FROM youtube_videos WHERE video_id = ?",
         )
         .bind::<diesel::sql_types::Text, _>(video_id)
         .get_result::<YoutubeVideoRow>(&mut *conn)
@@ -177,6 +179,7 @@ impl YoutubeRepo for YoutubeRepoImpl {
                 title: row.title,
                 thumbnail_url: row.thumbnail_url,
                 published_at: row.published_at,
+                duration_seconds: row.duration_seconds,
                 seen_at: row.seen_at,
             })),
             Err(diesel::result::Error::NotFound) => Ok(None),
@@ -195,7 +198,7 @@ impl YoutubeRepo for YoutubeRepoImpl {
         let sql = format!(
             "SELECT v.video_id, v.channel_id, \
                     COALESCE(NULLIF(TRIM(c.title), ''), v.channel_id) AS channel_title, \
-                    v.title, v.thumbnail_url, v.published_at, v.seen_at \
+                    v.title, v.thumbnail_url, v.published_at, v.duration_seconds, v.seen_at \
              FROM youtube_videos v \
              LEFT JOIN youtube_channels c ON c.channel_id = v.channel_id \
              WHERE (? = '' OR v.channel_id = ?) \
@@ -232,9 +235,38 @@ impl YoutubeRepo for YoutubeRepoImpl {
                 thumbnail_url: row.thumbnail_url,
                 published_label: row.published_at.map(crate::dto::format_local_timestamp),
                 published_at: row.published_at,
+                duration_seconds: row.duration_seconds,
                 seen_at: row.seen_at,
             })
             .collect())
+    }
+
+    async fn watch_duration_stats(&self, filters: &WatchFilters) -> Result<WatchDurationStats> {
+        let seen_clause = match filters.seen {
+            WatchSeenFilter::Unseen => " AND seen_at IS NULL",
+            WatchSeenFilter::Seen => " AND seen_at IS NOT NULL",
+            WatchSeenFilter::All => "",
+        };
+        let channel = filters
+            .channel
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        let mut conn = self.db.conn.lock().await;
+        let row = diesel::sql_query(format!(
+            "SELECT COUNT(*) AS video_count, \
+                    COALESCE(SUM(duration_seconds), 0) AS total_duration_seconds \
+             FROM youtube_videos \
+             WHERE (? = '' OR channel_id = ?){seen_clause}"
+        ))
+        .bind::<diesel::sql_types::Text, _>(channel)
+        .bind::<diesel::sql_types::Text, _>(channel)
+        .get_result::<WatchDurationStatsRow>(&mut *conn)
+        .await?;
+        Ok(WatchDurationStats {
+            video_count: row.video_count,
+            total_duration_seconds: row.total_duration_seconds,
+        })
     }
 
     async fn list_channels_for_filter(&self) -> Result<Vec<YoutubeChannel>> {
@@ -279,8 +311,18 @@ struct WatchQueueRowDb {
     thumbnail_url: Option<String>,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
     published_at: Option<i64>,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    duration_seconds: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
     seen_at: Option<i64>,
+}
+
+#[derive(QueryableByName)]
+struct WatchDurationStatsRow {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    video_count: i64,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    total_duration_seconds: i64,
 }
 
 #[derive(QueryableByName)]
@@ -313,6 +355,8 @@ struct YoutubeVideoRow {
     thumbnail_url: Option<String>,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
     published_at: Option<i64>,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    duration_seconds: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::BigInt>)]
     seen_at: Option<i64>,
 }

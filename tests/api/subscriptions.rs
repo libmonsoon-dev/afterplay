@@ -232,7 +232,8 @@ async fn save_videos_deduplicates_by_video_id() {
             "channel_thumbnail_url": null,
             "title": "Example Video",
             "thumbnail_url": null,
-            "published_at": 1714561800
+            "published_at": 1714561800,
+            "duration_seconds": 333
         }]
     });
     let first = app

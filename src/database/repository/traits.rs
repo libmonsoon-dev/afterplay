@@ -1,7 +1,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 
-use crate::dto::{WatchFilters, WatchQueueRow};
+use crate::dto::{WatchDurationStats, WatchFilters, WatchQueueRow};
 use crate::settings_keys::{LocalSettingsKey, SettingsKey};
 
 #[async_trait]
@@ -25,6 +25,7 @@ pub struct YoutubeVideo {
     pub title: String,
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
+    pub duration_seconds: i64,
     pub seen_at: Option<i64>,
 }
 
@@ -41,6 +42,7 @@ pub trait YoutubeRepo {
     async fn insert_like(&self, video_id: &str, liked_at: i64) -> Result<()>;
     async fn get_watch_video(&self, video_id: &str) -> Result<Option<YoutubeVideo>>;
     async fn list_watch_queue(&self, query: &WatchQueueQuery) -> Result<Vec<WatchQueueRow>>;
+    async fn watch_duration_stats(&self, filters: &WatchFilters) -> Result<WatchDurationStats>;
     async fn list_channels_for_filter(&self) -> Result<Vec<YoutubeChannel>>;
 }
 

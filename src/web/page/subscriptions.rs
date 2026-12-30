@@ -30,6 +30,20 @@ fn format_published_at(_seconds: i64, fallback: &str) -> String {
     fallback.to_string()
 }
 
+fn format_duration(seconds: i64) -> String {
+    if seconds <= 0 {
+        return String::new();
+    }
+    let h = seconds / 3600;
+    let m = (seconds % 3600) / 60;
+    let s = seconds % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 #[component]
 pub fn SubscriptionsPage() -> impl IntoView {
     // Blocking so SSR resolves the sign-in state before headers are sent.
@@ -166,6 +180,7 @@ fn SubscriptionsContent() -> impl IntoView {
                         <th>"Title"</th>
                         <th>"Thumbnail"</th>
                         <th>"Published"</th>
+                        <th>"Duration"</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -174,7 +189,7 @@ fn SubscriptionsContent() -> impl IntoView {
                         if rows.is_empty() {
                             view! {
                                 <tr>
-                                    <td colspan="6" class="empty">
+                                    <td colspan="7" class="empty">
                                         "No videos added yet"
                                     </td>
                                 </tr>
@@ -190,6 +205,7 @@ fn SubscriptionsContent() -> impl IntoView {
                                         title,
                                         thumbnail_url,
                                         published_at,
+                                        duration_seconds,
                                         published_label,
                                         ..
                                     } = row.details;
@@ -258,6 +274,7 @@ fn SubscriptionsContent() -> impl IntoView {
                                                     }
                                                 }}
                                             </td>
+                                            <td>{format_duration(duration_seconds)}</td>
                                         </tr>
                                     }
                                 })
@@ -334,6 +351,7 @@ async fn save_videos(videos: Vec<VideoDetails>) -> Result<usize, AppError> {
             title: video.title,
             thumbnail_url: video.thumbnail_url,
             published_at: video.published_at,
+            duration_seconds: video.duration_seconds,
             seen_at: None,
         })
         .collect::<Vec<_>>();

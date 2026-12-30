@@ -96,6 +96,7 @@ pub struct VideoDetails {
     pub title: String,
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
+    pub duration_seconds: i64,
     /// Server-local time label rendered during SSR and initial hydration.
     pub published_label: Option<String>,
 }
@@ -274,6 +275,7 @@ pub struct WatchQueueRow {
     pub title: String,
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
+    pub duration_seconds: i64,
     /// Server-local time label rendered during SSR and initial hydration.
     pub published_label: Option<String>,
     pub seen_at: Option<i64>,
@@ -288,7 +290,15 @@ pub struct WatchVideo {
     pub title: String,
     pub thumbnail_url: Option<String>,
     pub published_at: Option<i64>,
+    pub duration_seconds: i64,
     pub seen_at: Option<i64>,
+}
+
+/// Total duration of all videos matching the current `/watch` filters.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchDurationStats {
+    pub video_count: i64,
+    pub total_duration_seconds: i64,
 }
 
 /// Everything the `/watch` page needs for one render.
@@ -299,6 +309,7 @@ pub struct WatchPageData {
     pub queue: Vec<WatchQueueRow>,
     pub channels: Vec<WatchChannelOption>,
     pub filters: WatchFilters,
+    pub stats: WatchDurationStats,
 }
 
 #[cfg(test)]
